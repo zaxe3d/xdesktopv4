@@ -42,7 +42,14 @@ public:
 
     DropDown & GetDropDown() { return drop; }
 
-    const std::vector<wxString>& GetValues() { return texts; };
+    std::vector<wxString> GetValues() const
+    {
+        std::vector<wxString> values;
+        values.reserve(items.size());
+        for (const Item& item : items)
+            values.push_back(item.text);
+        return values;
+    }
 
     // When true, item icon is shown as icon_1 (secondary), preserving drop_down arrow.
     // Note: item bitmaps are set via raw wxBitmap (not ScalableBitmap), so they won't
