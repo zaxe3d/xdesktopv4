@@ -44,6 +44,7 @@
 
 #include <boost/thread.hpp>
 #include "libslic3r/AppConfig.hpp"
+#include "slic3r/GUI/GUI_App.hpp"
 
 class wxCommandEvent;
 class wxIdleEvent;
