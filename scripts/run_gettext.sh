@@ -28,6 +28,7 @@ cleanup_temp_files()
     [ -n "$filtered_list" ] && rm -f "$filtered_list"
     [ -n "$missing_list" ] && rm -f "$missing_list"
     [ -n "$generated_root_dir" ] && rm -rf "$generated_root_dir"
+    return 0
 }
 
 files_equal_ignoring_pot_date()
