@@ -5380,8 +5380,9 @@ void GUI_App::get_login_info(const std::string& provider/* = ORCA_CLOUD_PROVIDER
             wxString    strJS      = wxString::Format("window.postMessage(%s)", from_u8(logout_cmd));
             GUI::wxGetApp().run_script(strJS);
         }
+        // Zaxe: XDesktop does not use Orca Cloud, keep the home page login/register area hidden
         if (WebViewPanel* home = WebViewPanel::if_built())
-            home->SetLoginPanelVisibility(true);
+            home->SetLoginPanelVisibility(false);
     }
 }
 
