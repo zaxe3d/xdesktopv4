@@ -107,7 +107,10 @@ wxString double_to_string(double const value, const int max_precision /*= 4*/)
 	// with the exception that here one sets the decimal separator explicitely to dot.
     // If number is in scientific format, trailing zeroes belong to the exponent and cannot be removed.
     if (s.find_first_of("eE") == wxString::npos) {
-        char dec_sep = is_decimal_separator_point() ? '.' : ',';
+        // Use the separator the formatter has just written. Since wxWidgets 3.3 it follows wxUILocale,
+        // which may differ from the C runtime locale tested by is_decimal_separator_point(); with the
+        // wrong separator nothing was stripped and values showed as e.g. "40.0000" instead of "40".
+        const wxChar dec_sep = wxNumberFormatter::GetDecimalSeparator();
         const size_t posDecSep = s.find(dec_sep);
 	    // No decimal point => removing trailing zeroes irrelevant for integer number.
 	    if (posDecSep != wxString::npos) {
