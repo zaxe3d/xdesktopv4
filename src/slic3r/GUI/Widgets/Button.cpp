@@ -310,9 +310,11 @@ void Button::render(wxDC& dc)
     const ScalableBitmap& icon = active_icon;
     wxSize padding             = this->paddingSize;
     int spacing                = m_icon_spacing;
+    // Zaxe: left sidebar buttons (created with wxVERTICAL) keep their label on a single line
+    const bool zaxe_sidebar = (GetWindowStyle() & wxVERTICAL) != 0;
     // Wrap text
     auto text = GetLabel();
-    if (vertical && textSize.x + padding.x * 2 > size.x) {
+    if (vertical && !zaxe_sidebar && textSize.x + padding.x * 2 > size.x) {
         Label::split_lines(dc, size.x - padding.x * 2, text, text, 2);
         textSize = dc.GetMultiLineTextExtent(text);
         if (padding.x * 2 + textSize.x > size.x) {
@@ -382,6 +384,10 @@ void Button::render(wxDC& dc)
     }
     if (!text.IsEmpty()) {
         if (vertical) {
+            if (zaxe_sidebar && pt.x + textSize.x > size.x) {
+                text     = wxControl::Ellipsize(text, dc, wxELLIPSIZE_END, size.x - pt.x);
+                textSize = dc.GetTextExtent(text);
+            }
             pt.x += (rcContent.width - textSize.x) / 2;
         } else {
             if (pt.x + textSize.x > size.x)
@@ -393,6 +399,11 @@ void Button::render(wxDC& dc)
         dc.SetBrush(*wxLIGHT_GREY);
         dc.SetPen(wxPen(*wxLIGHT_GREY));
         dc.DrawRectangle(pt, textSize.GetSize());
+#endif
+#ifdef __WXOSX__
+        // Zaxe: sidebar labels sit half a descent higher on macOS (this->textSize.x holds the descent)
+        if (zaxe_sidebar)
+            pt.y -= this->textSize.x / 2;
 #endif
         dc.DrawText(text, pt);
     }
@@ -418,6 +429,9 @@ void Button::messureSize()
         if (szContent.y > 0) {
             // BBS narrow size between text and icon
             int spacing_after_icon = !GetLabel().IsEmpty() ? 0 : m_icon_spacing; // ORCA check empty string instead text size. fixes icon centering on linux
+            // Zaxe: sidebar buttons reserve the icon-text gap that render() draws, so the label is not pushed out of the button
+            if (GetWindowStyle() & wxVERTICAL)
+                spacing_after_icon = m_icon_spacing;
             if (vertical)
                 szContent.y += spacing_after_icon;
             else
