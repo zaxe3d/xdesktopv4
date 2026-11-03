@@ -212,7 +212,7 @@ wxPanel* NetworkMachineManager::createFilterArea()
     });
 
     // Refresh button: re-runs printer discovery.
-    refresh_btn = new Button(panel, wxEmptyString, "refresh_printer", 0, 14);
+    refresh_btn = new Button(panel, wxEmptyString, "zaxe_refresh_blue", 0, 14);
     refresh_btn->SetPaddingSize(FromDIP(wxSize(5, 5)));
     refresh_btn->SetMinSize(FromDIP(wxSize(24, 24)));
     refresh_btn->SetMaxSize(FromDIP(wxSize(24, 24)));
