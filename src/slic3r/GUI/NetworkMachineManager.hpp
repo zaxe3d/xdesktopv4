@@ -12,7 +12,10 @@
 #include "ZaxeDevice.hpp"
 #include "libslic3r/Format/ZaxeArchive.hpp"
 
+#include <chrono>
 #include <memory>
+
+#include <wx/timer.h>
 
 namespace Slic3r {
 
@@ -29,6 +32,9 @@ public:
     void addMachine(std::string ip, int port, std::string id);
     // Removes the card (if any) and the connection for ip, e.g. when a custom IP is deleted.
     void removeMachine(const std::string& ip);
+    // Re-runs discovery now: re-binds the broadcast receiver, drops finished connections and
+    // retries custom IPs that are not connected.
+    void refresh();
 
     wxPanel* scrolledArea() { return scrolled_area; }
     std::shared_ptr<ZaxeArchive> get_archive(bool support_multiplate, bool force_reset);
@@ -53,6 +59,10 @@ private:
     void onMachineClose(MachineEvent& event);
     void onMachineMessage(MachineNewMessageEvent& event);
     void onMachineAvatarReady(wxCommandEvent& event);
+    void onDiscoveryTimer(wxTimerEvent& event);
+
+    void restartBroadcastReceiver();
+    void connectCustomIPs();
 
     void checkVersions();
     bool prepare_archive(PrintMode mode);
@@ -67,6 +77,11 @@ private:
     wxPanel*    scrolled_area{nullptr};
     wxBoxSizer* warning_sizer{nullptr};
     TextInput*  search_ctrl{nullptr};
+    Button*     refresh_btn{nullptr};
+
+    // Discovery watchdog
+    wxTimer                               discovery_timer;
+    std::chrono::steady_clock::time_point last_broadcast_time;
 
     std::unordered_map<std::string, ZaxeDevice*> device_map;
 

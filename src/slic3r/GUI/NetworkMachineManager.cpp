@@ -89,9 +89,48 @@ NetworkMachineManager::NetworkMachineManager(wxWindow* parent, wxSize size)
         BOOST_LOG_TRIVIAL(info) << "Found custom ip: " << ip;
         addMachine(ip, 9294, "Zaxe (m.)");
     }
+
+    // Discovery watchdog: re-binds a silent receiver and retries lost connections.
+    last_broadcast_time = std::chrono::steady_clock::now();
+    discovery_timer.SetOwner(this);
+    Bind(wxEVT_TIMER, &NetworkMachineManager::onDiscoveryTimer, this, discovery_timer.GetId());
+    discovery_timer.Start(30 * 1000);
 }
 
-NetworkMachineManager::~NetworkMachineManager() {}
+NetworkMachineManager::~NetworkMachineManager() { discovery_timer.Stop(); }
+
+void NetworkMachineManager::onDiscoveryTimer(wxTimerEvent& event)
+{
+    // Printers broadcast every few seconds; a long silence (or a failed bind) usually means the
+    // socket went stale after sleep/wake or a network change.
+    if (!broadcast_receiver->isOk() || std::chrono::steady_clock::now() - last_broadcast_time >= std::chrono::seconds(60)) {
+        restartBroadcastReceiver();
+    }
+    network_machine_container->removeFinishedMachines();
+    connectCustomIPs();
+}
+
+void NetworkMachineManager::refresh()
+{
+    BOOST_LOG_TRIVIAL(info) << "NetworkMachineManager - Refreshing printer discovery.";
+    restartBroadcastReceiver();
+    network_machine_container->removeFinishedMachines();
+    connectCustomIPs();
+}
+
+void NetworkMachineManager::restartBroadcastReceiver()
+{
+    broadcast_receiver->restart();
+    last_broadcast_time = std::chrono::steady_clock::now();
+}
+
+void NetworkMachineManager::connectCustomIPs()
+{
+    // The container ignores ips that are already connected or still connecting.
+    for (const auto& ip : wxGetApp().app_config->get_custom_ips()) {
+        addMachine(ip, 9294, "Zaxe (m.)");
+    }
+}
 
 wxPanel* NetworkMachineManager::createFilterArea()
 {
@@ -172,9 +211,25 @@ wxPanel* NetworkMachineManager::createFilterArea()
         evt.Skip();
     });
 
+    // Refresh button: re-runs printer discovery.
+    refresh_btn = new Button(panel, wxEmptyString, "refresh_printer", 0, 14);
+    refresh_btn->SetPaddingSize(FromDIP(wxSize(5, 5)));
+    refresh_btn->SetMinSize(FromDIP(wxSize(24, 24)));
+    refresh_btn->SetMaxSize(FromDIP(wxSize(24, 24)));
+    refresh_btn->SetCornerRadius(FromDIP(10));
+    refresh_btn->SetBackgroundColor(StateColor(std::pair<wxColour, int>(wxColour("#E4E7EC"), StateColor::Pressed),
+                                               std::pair<wxColour, int>(wxColour("#E4E7EC"), StateColor::Hovered),
+                                               std::pair<wxColour, int>(gray100, StateColor::Normal)));
+    refresh_btn->SetBorderColor(StateColor(std::pair<wxColour, int>(wxColour("#009ADE"), StateColor::Hovered),
+                                           std::pair<wxColour, int>(gray100, StateColor::Normal)));
+    refresh_btn->SetToolTip(_L("Refresh"));
+    wxGetApp().UpdateDarkUI(refresh_btn);
+    refresh_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { refresh(); });
+
     auto search_sizer = new wxBoxSizer(wxHORIZONTAL);
     search_sizer->AddStretchSpacer(1);
     search_sizer->Add(search_ctrl, 13);
+    search_sizer->Add(refresh_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
     search_sizer->AddStretchSpacer(1);
 
     auto sizer = new wxBoxSizer(wxVERTICAL);
@@ -240,6 +295,8 @@ void NetworkMachineManager::enablePrintNowButton(bool enable)
 
 void NetworkMachineManager::onBroadcastReceived(wxCommandEvent& event)
 {
+    last_broadcast_time = std::chrono::steady_clock::now();
+
     std::stringstream jsonStream;
     jsonStream.str(std::string(event.GetString().utf8_str().data())); // wxString to std::string
 

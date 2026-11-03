@@ -844,6 +844,28 @@ void NetworkMachineContainer::removeMachine(string ip, const NetworkMachine* exp
     retire(nm);
 }
 
+size_t NetworkMachineContainer::removeFinishedMachines()
+{
+    std::vector<shared_ptr<NetworkMachine>> finished;
+    {
+        boost::lock_guard<boost::mutex> maplock(m_mtx);
+        for (auto it = m_machineMap.begin(); it != m_machineMap.end();) {
+            if (it->second->isFinished()) {
+                finished.push_back(it->second);
+                it = m_machineMap.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (auto& nm : finished) {
+        BOOST_LOG_TRIVIAL(info) << boost::format("NetworkMachineContainer - Dropping finished connection: [%1% - %2%].") % nm->name % nm->ip;
+        nm->shutdown();
+        retire(nm);
+    }
+    return finished.size();
+}
+
 void NetworkMachineContainer::retire(shared_ptr<NetworkMachine> nm)
 {
     // Events already posted by this machine (MachineEvent / MachineNewMessageEvent) carry a raw

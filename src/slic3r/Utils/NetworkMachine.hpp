@@ -250,6 +250,9 @@ public:
     // Removes the entry for ip. When expected is given, the entry is only removed if it still
     // belongs to that machine (a newer connection to the same ip is left alone).
     void removeMachine(string ip, const NetworkMachine* expected = nullptr);
+    // Removes only entries whose runner thread has returned (isFinished()); entries whose
+    // connection attempt may still be running are kept. Returns the number removed.
+    size_t removeFinishedMachines();
 private:
     // Keeps a removed machine alive until events it already posted to this handler are processed.
     void retire(shared_ptr<NetworkMachine> nm);
