@@ -27,7 +27,7 @@ public:
     Websocket(string host, int port, net::io_context& ioc);
     ~Websocket();
 
-    void run(); // run this func in a thread.
+    void run(); // starts the asynchronous connect; then run the io_context in this thread.
 
     void send(string message); // sends message to websocket.
 
@@ -48,7 +48,13 @@ public:
     ConnectEvent onConnectSignal;
     ErrorEvent onErrorSignal;
 private:
+    static constexpr int CONNECT_TIMEOUT_SECONDS = 5; // connect and handshake time limit.
+
+    void onResolve(beast::error_code ec, tcp::resolver::results_type results);
+    void onConnect(beast::error_code ec, tcp::resolver::results_type::endpoint_type endpoint);
+    void onHandshake(beast::error_code ec);
     void onRead(beast::error_code ec, size_t bytesTransferred);
+    void fail(const string& message); // emits onErrorSignal at most once.
 
     websocket::stream<beast::tcp_stream> m_ws; // socket.
     beast::flat_buffer m_buffer; // buffer.
@@ -56,6 +62,7 @@ private:
 
     string m_host;
     int m_port;
+    bool m_failed{false}; // only touched on the io thread.
 };
 } // namespace Slic3r
 #endif // slic3r_WebSocket_hpp_

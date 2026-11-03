@@ -10,24 +10,62 @@ Websocket::Websocket(string host, int port, net::io_context& ioc) :
 
 void Websocket::run()
 {
+    // Starts the asynchronous connect chain: resolve -> connect -> handshake -> read loop.
+    // Every step is time limited, so an unreachable printer fails within seconds instead of
+    // blocking the thread for the OS connect timeout. Failures end in onErrorSignal once.
     try {
-        beast::error_code ec;
-        // Look up the domain name
-        auto const results = m_resolver.resolve(m_host, std::to_string(m_port), ec);
-        if (ec) return onErrorSignal(ec.message());
-        // Make the connection on the IP address we get from a lookup
-        beast::get_lowest_layer(m_ws).connect(results, ec);
-        if (ec) return onErrorSignal(ec.message());
+        m_resolver.async_resolve(m_host, std::to_string(m_port),
+                                 beast::bind_front_handler(&Websocket::onResolve, shared_from_this()));
+    } catch (...) {
+        fail("Unknown websocket error.");
+    }
+}
+
+void Websocket::fail(const string& message)
+{
+    if (m_failed) return; // report the end of the connection only once.
+    m_failed = true;
+    onErrorSignal(message);
+}
+
+void Websocket::onResolve(beast::error_code ec, tcp::resolver::results_type results)
+{
+    if (ec) return fail(ec.message());
+    try {
+        // Connect timeout; the websocket stream handles its own timeouts after this step.
+        beast::get_lowest_layer(m_ws).expires_after(std::chrono::seconds(CONNECT_TIMEOUT_SECONDS));
+        beast::get_lowest_layer(m_ws).async_connect(results, beast::bind_front_handler(&Websocket::onConnect, shared_from_this()));
+    } catch (...) {
+        fail("Unknown websocket error.");
+    }
+}
+
+void Websocket::onConnect(beast::error_code ec, tcp::resolver::results_type::endpoint_type)
+{
+    if (ec) return fail(ec.message());
+    try {
         beast::get_lowest_layer(m_ws).expires_never();
-        // Set suggested timeout settings for the websocket
-        m_ws.set_option(websocket::stream_base::timeout::suggested(beast::role_type::client));
+        // Handshake timeout; no idle timeout until the session is up.
+        m_ws.set_option(websocket::stream_base::timeout{
+            std::chrono::seconds(CONNECT_TIMEOUT_SECONDS), // handshake timeout
+            websocket::stream_base::none(),                // idle timeout
+            false                                          // internal ping
+        });
+        // Same decorator as before (applies to responses, so the request headers are unchanged).
         m_ws.set_option(websocket::stream_base::decorator([](websocket::response_type& req)
                     { req.set(http::field::user_agent,
                             string(BOOST_BEAST_VERSION_STRING) +
                             " websocket-xdesktop"); }));
-        m_ws.handshake(m_host, "/", ec); // Perform the websocket handshake
-        if (ec) return onErrorSignal(ec.message());
+        m_ws.async_handshake(m_host, "/", beast::bind_front_handler(&Websocket::onHandshake, shared_from_this()));
+    } catch (...) {
+        fail("Unknown websocket error.");
+    }
+}
 
+void Websocket::onHandshake(beast::error_code ec)
+{
+    if (ec) return fail(ec.message());
+    try {
         onConnectSignal(); // signal connected.
 
         // set timeouts
@@ -40,7 +78,7 @@ void Websocket::run()
         // start reading...
         m_ws.async_read(m_buffer, beast::bind_front_handler(&Websocket::onRead, shared_from_this()));
     } catch (...) {
-        onErrorSignal("Unknown websocket error.");
+        fail("Unknown websocket error.");
     }
 }
 
@@ -48,8 +86,8 @@ void Websocket::onRead(beast::error_code ec, size_t bytesTransferred)
 {
     try {
         // A graceful close ends the session like an error does, so the machine gets removed.
-        if (ec == websocket::error::closed) return onErrorSignal("Connection closed by the printer.");
-        if (ec) onErrorSignal(ec.message());
+        if (ec == websocket::error::closed) return fail("Connection closed by the printer.");
+        if (ec) fail(ec.message());
         else {
             auto message = beast::buffers_to_string(m_buffer.data());
             m_buffer.consume(bytesTransferred); // remove the data that was read.
@@ -58,9 +96,9 @@ void Websocket::onRead(beast::error_code ec, size_t bytesTransferred)
             m_ws.async_read(m_buffer, beast::bind_front_handler(&Websocket::onRead, shared_from_this()));
         }
     } catch(beast::error_code e) {
-        onErrorSignal(e.message());
+        fail(e.message());
     } catch (...) {
-        onErrorSignal("Unknown websocket error.");
+        fail("Unknown websocket error.");
     }
 }
 
