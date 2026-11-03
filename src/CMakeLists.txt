@@ -287,6 +287,17 @@ if (WIN32)
         COMMENT "Copying Python runtime into the build tree"
         VERBATIM)
 
+    # Zaxe camera view: ZaxeDevice::switch_cam_on() runs <exe dir>\ffplay.exe.
+    # Fetched from a pinned BtbN build (cmake/modules/XDesktopFfplay.cmake),
+    # copied next to XDesktop.exe here and installed below (installer and
+    # install tree).
+    include(XDesktopFfplay)
+    xdesktop_fetch_ffplay_win(XDESKTOP_FFPLAY_EXE)
+    add_custom_command(TARGET XDesktop POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${XDESKTOP_FFPLAY_EXE}" "$<TARGET_FILE_DIR:XDesktop>/ffplay.exe"
+        COMMENT "Copying ffplay.exe into the build tree"
+        VERBATIM)
+
     if (CMAKE_CONFIGURATION_TYPES)
         # Multi-config generators (Visual Studio, Ninja Multi-Config): copy per config.
         foreach (cfg ${CMAKE_CONFIGURATION_TYPES})
@@ -396,6 +407,7 @@ if (WIN32)
         install(TARGETS XDesktop_app_gui RUNTIME DESTINATION ".")
     endif ()
     install(FILES ${output_dlls_${build_type}} DESTINATION ".")
+    install(PROGRAMS "${XDESKTOP_FFPLAY_EXE}" DESTINATION ".")
     install(DIRECTORY "${CMAKE_PREFIX_PATH}/libpython/" DESTINATION "python")
 else ()
     if (APPLE)
