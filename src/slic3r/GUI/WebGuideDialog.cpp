@@ -1291,6 +1291,25 @@ void GuideFrame::select(const GUI_App::elements_from_pages_t& element_list)
         BOOST_LOG_TRIVIAL(info) << "GuideFrame::select - new filament: " << f;
     }
 
+    // Zaxe easy load preset: GUI_App::run_wizard_batch() calls select() right after construction,
+    // before the web page has navigated, so OnNavigationComplete() has not loaded the profile data yet.
+    // Load it here synchronously, as the constructor used to, and mark the installed printers and
+    // filaments (SaveProfileData) so that SaveProfile() below keeps them.
+    if (!bFirstComplete) {
+        bFirstComplete = true;
+        try {
+            init_guide_paths();
+            if (!BuildProfileDataFromPresetBundle())
+                LoadProfileData();
+            SaveProfileData();
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(error) << "GuideFrame::select: loading the profile data failed: " << e.what();
+            return;
+        }
+        BOOST_LOG_TRIVIAL(info) << "GuideFrame::select - profile data: " << m_ProfileJson["model"].size() << " models, "
+                                << m_ProfileJson["filament"].size() << " filaments";
+    }
+
     bool modified = false;
 
     if (!element_list.filaments.empty()) {
