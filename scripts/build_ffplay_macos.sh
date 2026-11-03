@@ -225,9 +225,15 @@ esac
 # MacPorts libraries. pkg-config only sees the local per-arch prefix.
 unset CFLAGS CXXFLAGS OBJCFLAGS CPPFLAGS LDFLAGS LIBS CPATH C_INCLUDE_PATH \
       OBJC_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH DYLD_LIBRARY_PATH \
-      DYLD_FALLBACK_LIBRARY_PATH PKG_CONFIG_SYSROOT_DIR SDKROOT || true
+      DYLD_FALLBACK_LIBRARY_PATH PKG_CONFIG_SYSROOT_DIR || true
 export PKG_CONFIG_PATH=""
 export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS"
+# The toolchain clang found through xcrun (unlike the /usr/bin/clang shim) has
+# no default SDK: without -isysroot or SDKROOT it cannot find <ctype.h>. Point
+# SDKROOT at the selected SDK so that every compiler call gets it, including
+# the ones that do not see our CFLAGS (autoconf preprocessor checks in SDL2,
+# FFmpeg's host compiler).
+export SDKROOT="$SDK_PATH"
 
 HOST_ARCH="$(uname -m)"
 
@@ -355,6 +361,10 @@ build_ffmpeg() {
     # rotated streams. Autodetection is off, so nothing from the host (Homebrew,
     # VideoToolbox, AudioToolbox, SecureTransport, zlib, iconv, ...) is picked
     # up; SDL2 is the only external library and comes from the local prefix.
+    # The host compiler (for build-time helpers, and configure's C11 check) is
+    # set explicitly: the same clang without -arch, so it targets the machine
+    # running the build for both slices, with the SDK given directly since it
+    # does not see --extra-cflags/--extra-ldflags.
     (
         cd "$build"
         PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" \
@@ -366,6 +376,9 @@ build_ffmpeg() {
             --cc="$CLANG -arch $arch" \
             --extra-cflags="-isysroot $SDK_PATH -mmacosx-version-min=$MIN_MACOS" \
             --extra-ldflags="-isysroot $SDK_PATH -mmacosx-version-min=$MIN_MACOS" \
+            --host-cc="$CLANG" \
+            --host-cflags="-isysroot $SDK_PATH" \
+            --host-ldflags="-isysroot $SDK_PATH" \
             --pkg-config="$PKG_CONFIG_BIN" \
             --pkg-config-flags=--static \
             $asm_opts \
