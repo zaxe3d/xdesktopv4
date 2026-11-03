@@ -139,12 +139,17 @@ void CustomIPDialog::on_dpi_changed(const wxRect& suggested_rect)
 
 void CustomIPDialog::delete_item(size_t item)
 {
+    if (item >= ip_list.size())
+        return;
     // workaround for wx bug https://groups.google.com/g/wx-dev/c/YfCRYNh6g7I
     for (int i = 0; i < this->lc_ip_list->GetItemCount(); i++)
         this->lc_ip_list->SetItemState(i, 0, wxLIST_STATE_SELECTED);
     this->lc_ip_list->DeleteItem(item);
+    const std::string ip = ip_list[item];
     ip_list.erase(ip_list.begin() + item);
     wxGetApp().app_config->set_custom_ips(ip_list);
+    // Drop the connection too; a printer that also broadcasts on this network is found again.
+    wxGetApp().sidebar().machine_manager()->removeMachine(ip);
 }
 
 void CustomIPDialog::on_close_dialog(wxEvent&) { this->EndModal(wxID_CLOSE); }

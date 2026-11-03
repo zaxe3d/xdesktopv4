@@ -47,7 +47,8 @@ void Websocket::run()
 void Websocket::onRead(beast::error_code ec, size_t bytesTransferred)
 {
     try {
-        if (ec == websocket::error::closed) return;
+        // A graceful close ends the session like an error does, so the machine gets removed.
+        if (ec == websocket::error::closed) return onErrorSignal("Connection closed by the printer.");
         if (ec) onErrorSignal(ec.message());
         else {
             auto message = beast::buffers_to_string(m_buffer.data());

@@ -38,15 +38,27 @@ NetworkMachine::NetworkMachine(string ip, int port, string name, wxEvtHandler* h
 
 void NetworkMachine::run()
 {
-    net::io_context ioc; // The io_context is required for websocket I/O
-    auto ws = make_shared<Websocket>(ip, port, ioc); // Run the websocket for this machine.
-    ws->addReadEventHandler(boost::bind(&NetworkMachine::onWSRead, this, _1));
-    ws->addConnectEventHandler(boost::bind(&NetworkMachine::onWSConnect, this));
-    ws->addErrorEventHandler(boost::bind(&NetworkMachine::onWSError, this, _1));
-    m_ws = ws.get();
-    m_running = true;
-    ws->run();
-    ioc.run(); // Run the I/O service.
+    // This runs on the detached runnerThread, which holds its own shared_ptr to this machine
+    // (see NetworkMachineContainer::addMachine), so removing the container entry cannot free it here.
+    try {
+        net::io_context ioc; // The io_context is required for websocket I/O
+        auto ws = make_shared<Websocket>(ip, port, ioc); // Run the websocket for this machine.
+        ws->addReadEventHandler(boost::bind(&NetworkMachine::onWSRead, this, _1));
+        ws->addConnectEventHandler(boost::bind(&NetworkMachine::onWSConnect, this));
+        ws->addErrorEventHandler(boost::bind(&NetworkMachine::onWSError, this, _1));
+        m_ws = ws.get();
+        ws->run();
+        ioc.run(); // Run the I/O service.
+    } catch (const std::exception& e) {
+        BOOST_LOG_TRIVIAL(warning) << boost::format("Networkmachine - run: exception [%1%] on machine [%2% - %3%].") % e.what() % name % ip;
+    } catch (...) {
+        BOOST_LOG_TRIVIAL(warning) << boost::format("Networkmachine - run: unknown exception on machine [%1% - %2%].") % name % ip;
+    }
+    // The session is over. Make sure the GUI is told once, so the container entry is removed
+    // and this ip can be connected again later.
+    if (!m_close_posted)
+        onWSError("Connection finished.");
+    m_finished = true;
 }
 
 void NetworkMachine::onWSConnect()
@@ -56,6 +68,7 @@ void NetworkMachine::onWSConnect()
 void NetworkMachine::onWSError(string message)
 {
     BOOST_LOG_TRIVIAL(warning) << boost::format("Networkmachine - WS error: %1% on machine [%2% - %3%].") % message % name % ip;
+    if (m_close_posted.exchange(true)) return; // already reported.
     if (!m_running) return;
     MachineEvent evt(EVT_MACHINE_CLOSE, this, wxID_ANY);
     evt.SetEventObject(this->m_evtHandler);
@@ -808,6 +821,7 @@ shared_ptr<NetworkMachine> NetworkMachineContainer::addMachine(string ip, int po
     if (m_machineMap.find(string(ip)) != m_machineMap.end()) return nullptr;
     BOOST_LOG_TRIVIAL(info) << boost::format("NetworkMachineContainer - Trying to connect machine: [%1% - %2%].") % name % ip;
     auto nm = make_shared<NetworkMachine>(ip, port, name, this);
+    // boost::thread stores a copy of nm, so the detached thread keeps the machine alive until run() returns.
     nm->runnerThread = boost::thread(&NetworkMachine::run, nm);
     nm->runnerThread.detach();
     m_machineMap[ip] = nm; // Hold this for the carousel.
@@ -815,11 +829,27 @@ shared_ptr<NetworkMachine> NetworkMachineContainer::addMachine(string ip, int po
     return nm;
 }
 
-void NetworkMachineContainer::removeMachine(string ip)
+void NetworkMachineContainer::removeMachine(string ip, const NetworkMachine* expected)
 {
-    boost::lock_guard<boost::mutex> maplock(m_mtx);
-    if (m_machineMap.find(string(ip)) == m_machineMap.end()) return;
-    m_machineMap[ip]->shutdown();
-    m_machineMap.erase(ip);
+    shared_ptr<NetworkMachine> nm;
+    {
+        boost::lock_guard<boost::mutex> maplock(m_mtx);
+        auto it = m_machineMap.find(ip);
+        if (it == m_machineMap.end()) return;
+        if (expected && it->second.get() != expected) return; // a newer connection owns this ip.
+        nm = it->second;
+        m_machineMap.erase(it);
+    }
+    nm->shutdown();
+    retire(nm);
+}
+
+void NetworkMachineContainer::retire(shared_ptr<NetworkMachine> nm)
+{
+    // Events already posted by this machine (MachineEvent / MachineNewMessageEvent) carry a raw
+    // NetworkMachine pointer and may still be queued on this handler. CallAfter queues behind
+    // them on the same handler, so the last container-side reference is dropped only after they
+    // have been processed. The runner thread holds its own reference while it is still running.
+    CallAfter([nm]() {});
 }
 } // namespace Slic3r

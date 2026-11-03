@@ -4,6 +4,7 @@
 #include "WebSocket.hpp"
 
 #include <algorithm> // std::min
+#include <atomic>
 
 #include <boost/unordered_map.hpp>
 #include <boost/thread.hpp>
@@ -182,6 +183,9 @@ public:
     void set_bed_ready();
 
     void shutdown() { m_running = false; }
+    // True once run() has returned: the connection attempt or session is over and its close
+    // event (if any) has already been posted.
+    bool isFinished() const { return m_finished.load(); }
 
     string id; // unique id of the machine.
     string name; // name of the machine.
@@ -230,7 +234,9 @@ private:
     Websocket* m_ws; // websocket
     wxBitmap m_avatar; // avatar image via FTP.
     boost::mutex m_avatarMtx; // allows read operations on m_avatar without locking.
-    bool m_running;
+    bool m_running{true}; // cleared by shutdown(); not set in run() so a shutdown before the thread starts is kept.
+    std::atomic<bool> m_finished{false}; // set at the end of run().
+    std::atomic<bool> m_close_posted{false}; // only one EVT_MACHINE_CLOSE per machine.
 
     std::mutex m_ftp_mtx;
 };
@@ -241,8 +247,13 @@ public:
     NetworkMachineContainer();
     ~NetworkMachineContainer();
     shared_ptr<NetworkMachine> addMachine(string ip, int port, string name);
-    void removeMachine(string id);
+    // Removes the entry for ip. When expected is given, the entry is only removed if it still
+    // belongs to that machine (a newer connection to the same ip is left alone).
+    void removeMachine(string ip, const NetworkMachine* expected = nullptr);
 private:
+    // Keeps a removed machine alive until events it already posted to this handler are processed.
+    void retire(shared_ptr<NetworkMachine> nm);
+
     boost::mutex m_mtx; // allows read operations on m_machineMap without locking.
     boost::unordered_map<std::string, shared_ptr<NetworkMachine>> m_machineMap;
 };

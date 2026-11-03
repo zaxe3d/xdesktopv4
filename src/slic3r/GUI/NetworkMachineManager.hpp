@@ -27,6 +27,8 @@ public:
 
     void enablePrintNowButton(bool enable);
     void addMachine(std::string ip, int port, std::string id);
+    // Removes the card (if any) and the connection for ip, e.g. when a custom IP is deleted.
+    void removeMachine(const std::string& ip);
 
     wxPanel* scrolledArea() { return scrolled_area; }
     std::shared_ptr<ZaxeArchive> get_archive(bool support_multiplate, bool force_reset);

@@ -352,6 +352,10 @@ void NetworkMachineManager::onMachineClose(MachineEvent& event)
 
     auto it = device_map.find(event.nm->ip);
     if (it == device_map.end()) {
+        // The connection failed or closed before "hello", so there is no card. The container entry
+        // still has to go, otherwise this ip is never tried again in this session.
+        BOOST_LOG_TRIVIAL(info) << boost::format("NetworkMachineManager - Connection failed: [%1% - %2%].") % event.nm->name % event.nm->ip;
+        network_machine_container->removeMachine(event.nm->ip, event.nm);
         return;
     }
 
@@ -365,12 +369,32 @@ void NetworkMachineManager::onMachineClose(MachineEvent& event)
     }
 
     BOOST_LOG_TRIVIAL(info) << boost::format("NetworkMachineManager - Closing machine: [%1% - %2%].") % event.nm->name % event.nm->ip;
-    network_machine_container->removeMachine(event.nm->ip);
+    network_machine_container->removeMachine(event.nm->ip, event.nm);
     warning_sizer->Show(device_map.empty());
 
     scrolled_area->Layout();
     scrolled_area->FitInside();
     Layout();
+}
+
+void NetworkMachineManager::removeMachine(const std::string& ip)
+{
+    auto it = device_map.find(ip);
+    if (it != device_map.end()) {
+        if (dragging_zaxe_device == it->second) {
+            dragging_zaxe_device = nullptr;
+        }
+        delete it->second;
+        device_map.erase(it);
+
+        warning_sizer->Show(device_map.empty());
+        scrolled_area->Layout();
+        scrolled_area->FitInside();
+        Layout();
+    }
+
+    BOOST_LOG_TRIVIAL(info) << boost::format("NetworkMachineManager - Removing machine: [%1%].") % ip;
+    network_machine_container->removeMachine(ip);
 }
 
 void NetworkMachineManager::onMachineMessage(MachineNewMessageEvent& event)
