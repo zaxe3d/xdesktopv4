@@ -244,8 +244,9 @@ void NetworkMachineManager::onBroadcastReceived(wxCommandEvent& event)
     jsonStream.str(std::string(event.GetString().utf8_str().data())); // wxString to std::string
 
     boost::property_tree::ptree pt; // construct root obj.
-    boost::property_tree::read_json(jsonStream, pt);
     try {
+        // Parse inside try: a malformed datagram must not throw into the event loop.
+        boost::property_tree::read_json(jsonStream, pt);
         this->addMachine(pt.get<std::string>("ip"), pt.get<int>("port"), pt.get<std::string>("id"));
     } catch (std::exception ex) {
         BOOST_LOG_TRIVIAL(warning) << boost::format("Cannot parse broadcast message json: [%1%].") % ex.what();

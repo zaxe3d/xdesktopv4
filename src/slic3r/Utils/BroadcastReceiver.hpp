@@ -27,10 +27,16 @@ public:
     ~BroadcastReceiver();
 
     void onBroadcastReceivedEvent(wxSocketEvent& event);
+
+    // Closes and re-binds the UDP socket (e.g. after a bind failure, sleep/wake or a network change).
+    bool restart();
+    bool isOk() const { return m_socket && m_socket->IsOk(); }
 private:
+    bool createSocket();
+    void destroySocket();
 
     wxIPV4address m_localAddress;
-    wxDatagramSocket* m_socket;
+    wxDatagramSocket* m_socket{nullptr};
 };
 } // namespace Slic3r
 #endif // slic3r_BroadcastReceiver_hpp
