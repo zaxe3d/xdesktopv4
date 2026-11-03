@@ -131,6 +131,8 @@
   <string>NSApplication</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>XDesktop discovers and connects to Zaxe printers on your local network.</string>
   <key>LSEnvironment</key>
   <dict>
     <key>ASAN_OPTIONS</key>
