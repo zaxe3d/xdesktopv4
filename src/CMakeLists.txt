@@ -288,9 +288,10 @@ if (WIN32)
         VERBATIM)
 
     # Zaxe camera view: ZaxeDevice::switch_cam_on() runs <exe dir>\ffplay.exe.
-    # Fetched from a pinned BtbN build (cmake/modules/XDesktopFfplay.cmake),
-    # copied next to XDesktop.exe here and installed below (installer and
-    # install tree).
+    # Built locally by scripts/build_ffplay_windows.sh (or, with
+    # -DXDESKTOP_FFPLAY_DOWNLOAD=ON, a pinned BtbN download; see
+    # cmake/modules/XDesktopFfplay.cmake), copied next to XDesktop.exe here
+    # and installed below (installer and install tree).
     include(XDesktopFfplay)
     xdesktop_fetch_ffplay_win(XDESKTOP_FFPLAY_EXE)
     add_custom_command(TARGET XDesktop POST_BUILD

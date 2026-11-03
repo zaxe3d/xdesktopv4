@@ -2,24 +2,31 @@
 #
 # ZaxeDevice::switch_cam_on() runs "<exe dir>\ffplay.exe tcp://<ip>:5002 ...",
 # so ffplay.exe has to sit next to XDesktop.exe. The deps FFmpeg package only
-# carries the libav* DLLs, so ffplay.exe comes from a pinned BtbN/FFmpeg-Builds
-# release instead:
-#   https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-09-30-13-08
-# (a month-end build: BtbN keeps those long term, daily builds are pruned).
-# Variant: "lgpl" (static, FFmpeg n8.1.3 release branch). The static zips hold
-# a self-contained ffplay.exe that imports only Windows system DLLs and the
-# Universal CRT, so it is a single file. The LGPL variant does contain
-# ffplay.exe, so the GPL one is not needed. The binary is under LGPL v3 (the
-# zip's LICENSE.txt).
+# carries the libav* DLLs, so ffplay.exe comes from one of two sources:
 #
-# The download is checked against the zip SHA256 (EXPECTED_HASH), only
-# bin/ffplay.exe is extracted and checked against its own SHA256, and the
-# result is kept in <repo>/package/bin/<win64|winarm64>/ffplay.exe (ignored by
-# git). A later configure reuses that file without downloading when its hash
-# still matches, so offline rebuilds work once it has been fetched.
+# 1. Default: the locally built minimal ffplay.exe from
+#    scripts/build_ffplay_windows.sh (run in MSYS2: UCRT64 shell for x64,
+#    CLANGARM64 shell for arm64), at
+#      <repo>/package/bin/win64/ffplay.exe     (x64)
+#      <repo>/package/bin/winarm64/ffplay.exe  (arm64)
+#    (ignored by git). The configure fails if it is missing.
 #
-# To update: pick a newer month-end autobuild release, replace the release
-# tag, zip names and both hashes per architecture below.
+# 2. Opt-in with -DXDESKTOP_FFPLAY_DOWNLOAD=ON (e.g. for CI): a pinned
+#    BtbN/FFmpeg-Builds release,
+#      https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-09-30-13-08
+#    (a month-end build: BtbN keeps those long term, daily builds are pruned).
+#    Variant "lgpl" (static, FFmpeg n8.1.3 release branch): a self-contained
+#    ffplay.exe of about 137 MB that imports only Windows system DLLs and the
+#    Universal CRT; LGPL v3 (the zip's LICENSE.txt). The zip is checked
+#    against its SHA256 (EXPECTED_HASH), only bin/ffplay.exe is extracted and
+#    checked against its own SHA256, and the result is kept in
+#    <build>/.ffplay/btbn-<arch>/ffplay.exe, so it never overwrites the
+#    locally built file in package/bin. A later configure reuses it without
+#    downloading while its hash matches.
+#    To update: pick a newer month-end autobuild release, replace the release
+#    tag, zip names and both hashes per architecture below.
+
+option(XDESKTOP_FFPLAY_DOWNLOAD "Windows: download the pinned BtbN ffplay.exe instead of using package/bin/<win64|winarm64>/ffplay.exe from scripts/build_ffplay_windows.sh" OFF)
 
 # Repository root (this file is <repo>/cmake/modules/XDesktopFfplay.cmake).
 get_filename_component(XDESKTOP_FFPLAY_REPO_DIR "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
@@ -40,29 +47,52 @@ set(XDESKTOP_FFPLAY_WIN_ZIP_SHA256_arm64 "9e49da7acb363b60bf60f9efad2ac0281cf68d
 set(XDESKTOP_FFPLAY_WIN_EXE_SHA256_arm64 "2e413186fb68c74dcc526e1df5d40eeebc35c507327675cacefaadfc663853fd")
 
 # xdesktop_fetch_ffplay_win(<out_var>)
-# Sets <out_var> to the path of the verified ffplay.exe for the target
-# architecture, downloading it first if needed. Fails the configure otherwise.
+# Sets <out_var> to the path of the ffplay.exe for the target architecture:
+# the locally built one by default, the verified BtbN download with
+# XDESKTOP_FFPLAY_DOWNLOAD=ON. Fails the configure otherwise.
 function(xdesktop_fetch_ffplay_win out_var)
     # Same architecture detection as orcaslicer_copy_dlls() (top-level
     # CMakeLists.txt) and the deps build (deps/CMakeLists.txt).
     if ("${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "AMD64")
         set(_arch "x64")
+        set(_msys2_shell "UCRT64")
     elseif ("${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "ARM64")
         set(_arch "arm64")
+        set(_msys2_shell "CLANGARM64")
     else ()
-        message(FATAL_ERROR "ffplay.exe: no pinned BtbN build for architecture '${CMAKE_SYSTEM_PROCESSOR}' (x64 and arm64 only).")
+        message(FATAL_ERROR "ffplay.exe: unsupported architecture '${CMAKE_SYSTEM_PROCESSOR}' (x64 and arm64 only).")
     endif ()
 
+    # --- Default: locally built ffplay.exe ------------------------------------
+    if (NOT XDESKTOP_FFPLAY_DOWNLOAD)
+        set(_local "${XDESKTOP_FFPLAY_REPO_DIR}/package/bin/${XDESKTOP_FFPLAY_WIN_DIR_${_arch}}/ffplay.exe")
+        if (NOT EXISTS "${_local}")
+            message(FATAL_ERROR
+                "ffplay.exe (${_arch}) not found at ${_local}\n"
+                "The Zaxe camera view needs ffplay.exe next to XDesktop.exe. Build it first:\n"
+                "  1. Install MSYS2 (https://www.msys2.org) and open its ${_msys2_shell} shell.\n"
+                "  2. Install the prerequisites listed in scripts/build_ffplay_windows.sh -h.\n"
+                "  3. Run scripts/build_ffplay_windows.sh from the repository.\n"
+                "Then configure again. To use the pinned BtbN download instead (about 137 MB), "
+                "configure with -DXDESKTOP_FFPLAY_DOWNLOAD=ON.")
+        endif ()
+        message(STATUS "ffplay.exe (${_arch}): using the local build ${_local}")
+        set(${out_var} "${_local}" PARENT_SCOPE)
+        return()
+    endif ()
+
+    # --- Opt-in: pinned BtbN download -----------------------------------------
     set(_zip_name "${XDESKTOP_FFPLAY_WIN_ZIP_${_arch}}")
     set(_zip_sha256 "${XDESKTOP_FFPLAY_WIN_ZIP_SHA256_${_arch}}")
     set(_exe_sha256 "${XDESKTOP_FFPLAY_WIN_EXE_SHA256_${_arch}}")
-    set(_dest_dir "${XDESKTOP_FFPLAY_REPO_DIR}/package/bin/${XDESKTOP_FFPLAY_WIN_DIR_${_arch}}")
+    set(_work_dir "${CMAKE_BINARY_DIR}/.ffplay")
+    set(_dest_dir "${_work_dir}/btbn-${_arch}")
     set(_dest "${_dest_dir}/ffplay.exe")
 
     if (EXISTS "${_dest}")
         file(SHA256 "${_dest}" _actual)
         if ("${_actual}" STREQUAL "${_exe_sha256}")
-            message(STATUS "ffplay.exe (${_arch}): using ${_dest}")
+            message(STATUS "ffplay.exe (${_arch}): using the BtbN download ${_dest}")
             set(${out_var} "${_dest}" PARENT_SCOPE)
             return()
         endif ()
@@ -71,7 +101,6 @@ function(xdesktop_fetch_ffplay_win out_var)
     endif ()
 
     set(_url "${XDESKTOP_FFPLAY_WIN_BASE_URL}/${_zip_name}.zip")
-    set(_work_dir "${CMAKE_BINARY_DIR}/.ffplay")
     set(_zip "${_work_dir}/${_zip_name}.zip")
     file(MAKE_DIRECTORY "${_work_dir}")
 
@@ -89,8 +118,8 @@ function(xdesktop_fetch_ffplay_win out_var)
         message(FATAL_ERROR
             "ffplay.exe (${_arch}): download failed: ${_status_msg}\n"
             "  URL: ${_url}\n"
-            "The Zaxe camera view needs ffplay.exe next to XDesktop.exe. Check the network, "
-            "or place the verified file at ${_dest} (SHA256 ${_exe_sha256}).")
+            "Check the network, or build ffplay.exe locally with scripts/build_ffplay_windows.sh "
+            "and configure without -DXDESKTOP_FFPLAY_DOWNLOAD=ON.")
     endif ()
 
     set(_extract_dir "${_work_dir}/extract-${_arch}")
@@ -111,9 +140,9 @@ function(xdesktop_fetch_ffplay_win out_var)
     file(MAKE_DIRECTORY "${_dest_dir}")
     file(COPY "${_extracted}" DESTINATION "${_dest_dir}")
     file(REMOVE_RECURSE "${_extract_dir}")
-    # The verified ffplay.exe in package/bin is the cache from now on; the zip
-    # (~170 MB) is not needed any more.
+    # The verified ffplay.exe is the cache from now on; the zip (~170 MB) is
+    # not needed any more.
     file(REMOVE "${_zip}")
-    message(STATUS "ffplay.exe (${_arch}): installed ${_dest}")
+    message(STATUS "ffplay.exe (${_arch}): stored the BtbN download as ${_dest}")
     set(${out_var} "${_dest}" PARENT_SCOPE)
 endfunction()
