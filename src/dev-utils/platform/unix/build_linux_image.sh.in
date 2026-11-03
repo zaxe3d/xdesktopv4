@@ -197,6 +197,23 @@ echo -n "[9/9] Generating Linux app..."
     fi
     cp -fl "${ORIGINAL_BINARY_LOCATION}" "$BIN_DIR/@SLIC3R_APP_CMD@"
 
+    # Zaxe camera player: ZaxeDevice::switch_cam_on() runs "<exe dir>/ffplay",
+    # and the executable runs from $APPDIR/bin, so ffplay goes next to it. The
+    # binary is built by scripts/build_ffplay_linux.sh and is not in git.
+    FFPLAY_ARCH="$(uname -m)"
+    FFPLAY_SOURCE="${REPO_ROOT}/package/bin/ffplay_linux_${FFPLAY_ARCH}"
+    if [ ! -f "${FFPLAY_SOURCE}" ]; then
+        echo ""
+        echo "Error: ffplay for Linux ${FFPLAY_ARCH} not found at ${FFPLAY_SOURCE}"
+        echo "       The camera view of Zaxe printers needs it. Build it first with:"
+        echo "         ${REPO_ROOT}/scripts/build_ffplay_linux.sh"
+        echo "       (prerequisites are listed in the script; it builds for x86_64)"
+        exit 1
+    fi
+    cp -f "${FFPLAY_SOURCE}" "$BIN_DIR/ffplay"
+    chmod 755 "$BIN_DIR/ffplay"
+    echo "Bundled ffplay from ${FFPLAY_SOURCE}"
+
     # Bundle the embedded Python runtime (interpreter + stdlib) that CMake staged
     # next to the binary. OrcaSlicer resolves PYTHONHOME at <resources_dir>/../lib/python,
     # which is $APPDIR/lib/python (resources_dir is $APPDIR/resources). Staging it here,
