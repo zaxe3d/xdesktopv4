@@ -155,7 +155,7 @@ struct UploadProgressInfo
     }
 };
 
-class NetworkMachine
+class NetworkMachine : public std::enable_shared_from_this<NetworkMachine> // always owned by a shared_ptr (NetworkMachineContainer::addMachine)
 {
 public:
     NetworkMachine(string ip, int port, string name, wxEvtHandler* hndlr); // construct network machine.
@@ -258,6 +258,9 @@ public:
     // Removes only entries whose runner thread has returned (isFinished()); entries whose
     // connection attempt may still be running are kept. Returns the number removed.
     size_t removeFinishedMachines();
+    // Returns the entry that is exactly this machine, or nullptr. Compares pointers only, so a
+    // stale pointer is never dereferenced.
+    shared_ptr<NetworkMachine> findMachine(const NetworkMachine* nm);
 private:
     // Keeps a removed machine alive until events it already posted to this handler are processed.
     void retire(shared_ptr<NetworkMachine> nm);

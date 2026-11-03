@@ -23,8 +23,8 @@ const wxString progress_danger_color{"#F25A46"};
 const wxString progress_success_color{"#009BDF"};
 const wxString progress_uploading_color{"#00FF00"};
 
-ZaxeDevice::ZaxeDevice(NetworkMachine* _nm, wxWindow* parent, wxPoint pos, wxSize size)
-    : wxPanel(parent, wxID_ANY, pos, size), nm(_nm), timer(new wxTimer()), highlight_timer(new wxTimer()), capabilities(_nm)
+ZaxeDevice::ZaxeDevice(std::shared_ptr<NetworkMachine> _nm, wxWindow* parent, wxPoint pos, wxSize size)
+    : wxPanel(parent, wxID_ANY, pos, size), nm_owner(_nm), nm(_nm.get()), timer(new wxTimer()), highlight_timer(new wxTimer()), capabilities(_nm.get())
 {
     SetBackgroundColour(*wxWHITE);
     wxGetApp().UpdateDarkUI(this);
@@ -882,13 +882,15 @@ bool ZaxeDevice::print(std::shared_ptr<ZaxeArchive> archive)
         }
     }
 
-    std::thread t([&, archive_path = archive->get_path(), _pin = pin]() {
-        if (nm->attr->is_lite) {
-            this->nm->upload(wxGetApp().plater()->get_gcode_path().c_str(), _pin.value_or("zaxe"),
-                             translate_chars(wxGetApp().plater()->get_filename().ToStdString()).c_str());
+    // The thread owns a reference to the machine and does not touch this card, which may be
+    // deleted (printer disconnected) while the upload is still running.
+    std::thread t([machine = nm_owner, archive_path = archive->get_path(), _pin = pin]() {
+        if (machine->attr->is_lite) {
+            machine->upload(wxGetApp().plater()->get_gcode_path().c_str(), _pin.value_or("zaxe"),
+                            translate_chars(wxGetApp().plater()->get_filename().ToStdString()).c_str());
         } else {
-            BOOST_LOG_TRIVIAL(info) << "Print started for " << nm->name;
-            this->nm->upload(archive_path.c_str(), _pin.value_or("zaxe"));
+            BOOST_LOG_TRIVIAL(info) << "Print started for " << machine->name;
+            machine->upload(archive_path.c_str(), _pin.value_or("zaxe"));
         }
     });
     t.detach(); // crusial. otherwise blocks main thread.

@@ -32,6 +32,8 @@ public:
     void addMachine(std::string ip, int port, std::string id);
     // Removes the card (if any) and the connection for ip, e.g. when a custom IP is deleted.
     void removeMachine(const std::string& ip);
+    // Returns the machine if it is shown on a card (compared by pointer, never dereferenced), else nullptr.
+    std::shared_ptr<NetworkMachine> findMachine(const NetworkMachine* machine) const;
     // Re-runs discovery now: re-binds the broadcast receiver, drops finished connections and
     // retries custom IPs that are not connected.
     void refresh();
@@ -63,6 +65,7 @@ private:
 
     void restartBroadcastReceiver();
     void connectCustomIPs();
+    ZaxeDevice* findCard(const NetworkMachine* machine) const;
 
     void checkVersions();
     bool prepare_archive(PrintMode mode);
@@ -84,6 +87,7 @@ private:
     std::chrono::steady_clock::time_point last_broadcast_time;
 
     std::unordered_map<std::string, ZaxeDevice*> device_map;
+    std::weak_ptr<NetworkMachine>                selected_machine; // set by setSelected(), checked by print().
 
     ZaxeDevice* dragging_zaxe_device{nullptr};
 

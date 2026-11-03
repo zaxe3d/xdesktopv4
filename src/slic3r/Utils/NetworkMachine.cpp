@@ -341,11 +341,13 @@ void NetworkMachine::downloadAvatar()
     if (!m_running)
         return;
 
+    // The download thread keeps its own reference, so the machine outlives it even if the
+    // connection ends and the container entry is removed meanwhile.
     ZaxeDeviceCapabilities capabilities(this);
     if (capabilities.getSnapshotDownloadType() == ZaxeDeviceCapabilities::TransferType::FTP) {
-        ftpThread = boost::thread(&NetworkMachine::ftpRun, this);
+        ftpThread = boost::thread(&NetworkMachine::ftpRun, shared_from_this());
     } else {
-        ftpThread = boost::thread(&NetworkMachine::snapshotDownload, this);
+        ftpThread = boost::thread(&NetworkMachine::snapshotDownload, shared_from_this());
     }
     ftpThread.detach();
 }
@@ -867,6 +869,15 @@ void NetworkMachineContainer::removeMachine(string ip, const NetworkMachine* exp
     }
     nm->shutdown();
     retire(nm);
+}
+
+shared_ptr<NetworkMachine> NetworkMachineContainer::findMachine(const NetworkMachine* nm)
+{
+    boost::lock_guard<boost::mutex> maplock(m_mtx);
+    for (const auto& it : m_machineMap)
+        if (it.second.get() == nm)
+            return it.second;
+    return nullptr;
 }
 
 size_t NetworkMachineContainer::removeFinishedMachines()

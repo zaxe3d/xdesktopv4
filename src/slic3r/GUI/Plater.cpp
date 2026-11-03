@@ -3744,8 +3744,13 @@ Sidebar::Sidebar(Plater *parent, wxBoxSizer* side_tools)
         };
 
         void* user_data = e.GetClientData();
-        if (user_data) {
-            auto _nm                         = static_cast<NetworkMachine*>(user_data);
+        // The device card posts its machine pointer asynchronously: only use it if that machine is still
+        // listed, and keep it alive for the rest of this handler (the dialogs below run an event loop).
+        std::shared_ptr<NetworkMachine> nm_ref;
+        if (user_data)
+            nm_ref = p->machine_manager->findMachine(static_cast<NetworkMachine*>(user_data));
+        if (nm_ref) {
+            auto _nm                         = nm_ref.get();
             auto [nozzle_model, nozzle_size] = split_nozzle(_nm->attr->nozzle);
 
             std::string printer{};

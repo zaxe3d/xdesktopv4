@@ -318,14 +318,33 @@ void NetworkMachineManager::addMachine(std::string ip, int port, std::string id)
 void NetworkMachineManager::onMachineOpen(MachineEvent& event)
 {
     // Now we can add this to UI.
-    if (!event.nm || device_map.find(event.nm->ip) != device_map.end()) {
+    if (!event.nm) {
         return;
+    }
+    // Only trust the pointer if it is still a container entry (it may have been removed while this
+    // event was queued); the card then shares ownership of the machine.
+    auto machine = network_machine_container->findMachine(event.nm);
+    if (!machine) {
+        return;
+    }
+    auto existing = device_map.find(machine->ip);
+    if (existing != device_map.end()) {
+        if (!existing->second || existing->second->machine() == machine) {
+            return; // already shown.
+        }
+        // A card left over from an earlier connection to this ip: replace it. The old card owns
+        // its own machine reference, so deleting it is safe.
+        if (dragging_zaxe_device == existing->second) {
+            dragging_zaxe_device = nullptr;
+        }
+        delete existing->second;
+        device_map.erase(existing);
     }
 
     BOOST_LOG_TRIVIAL(info) << boost::format("NetworkMachineManager - Connected to machine: [%1% - %2%].") % event.nm->name % event.nm->ip;
 
     Freeze();
-    auto zd = new ZaxeDevice(event.nm, scrolled_area);
+    auto zd = new ZaxeDevice(machine, scrolled_area);
     zd->onPrintButtonStateChanged(print_enable, archive);
     device_map[event.nm->ip] = zd;
     applyFilters();
@@ -408,26 +427,42 @@ void NetworkMachineManager::onMachineClose(MachineEvent& event)
         return;
     }
 
-    auto it = device_map.find(event.nm->ip);
-    if (it == device_map.end()) {
-        // The connection failed or closed before "hello", so there is no card. The container entry
-        // still has to go, otherwise this ip is never tried again in this session.
-        BOOST_LOG_TRIVIAL(info) << boost::format("NetworkMachineManager - Connection failed: [%1% - %2%].") % event.nm->name % event.nm->ip;
-        network_machine_container->removeMachine(event.nm->ip, event.nm);
+    // Find the machine by pointer (no dereference) and hold it for this handler: deleting its card
+    // below may drop the last other reference. Unknown pointer = stale event, machine already gone.
+    std::shared_ptr<NetworkMachine> machine;
+    if (ZaxeDevice* card = findCard(event.nm)) {
+        machine = card->machine();
+    } else {
+        machine = network_machine_container->findMachine(event.nm);
+    }
+    if (!machine) {
+        return;
+    }
+
+    auto it = device_map.find(machine->ip);
+    if (it == device_map.end() || (it->second && it->second->machine() != machine)) {
+        // The connection failed or closed before "hello", so there is no card (or the card at this
+        // ip belongs to a newer connection). The container entry still has to go, otherwise this
+        // ip is never tried again in this session.
+        BOOST_LOG_TRIVIAL(info) << boost::format("NetworkMachineManager - Connection failed: [%1% - %2%].") % machine->name % machine->ip;
+        network_machine_container->removeMachine(machine->ip, machine.get());
         return;
     }
 
     if (it->second) {
+        if (dragging_zaxe_device == it->second) {
+            dragging_zaxe_device = nullptr;
+        }
         delete it->second;
         it->second = nullptr;
     }
 
-    if (device_map.erase(event.nm->ip) == 0) {
+    if (device_map.erase(machine->ip) == 0) {
         return;
     }
 
-    BOOST_LOG_TRIVIAL(info) << boost::format("NetworkMachineManager - Closing machine: [%1% - %2%].") % event.nm->name % event.nm->ip;
-    network_machine_container->removeMachine(event.nm->ip, event.nm);
+    BOOST_LOG_TRIVIAL(info) << boost::format("NetworkMachineManager - Closing machine: [%1% - %2%].") % machine->name % machine->ip;
+    network_machine_container->removeMachine(machine->ip, machine.get());
     warning_sizer->Show(device_map.empty());
 
     scrolled_area->Layout();
@@ -455,9 +490,30 @@ void NetworkMachineManager::removeMachine(const std::string& ip)
     network_machine_container->removeMachine(ip);
 }
 
+ZaxeDevice* NetworkMachineManager::findCard(const NetworkMachine* machine) const
+{
+    if (!machine) {
+        return nullptr;
+    }
+    for (const auto& [ip, dev] : device_map) {
+        if (dev && dev->machine().get() == machine) {
+            return dev;
+        }
+    }
+    return nullptr;
+}
+
+std::shared_ptr<NetworkMachine> NetworkMachineManager::findMachine(const NetworkMachine* machine) const
+{
+    ZaxeDevice* card = findCard(machine);
+    return card ? card->machine() : nullptr;
+}
+
 void NetworkMachineManager::onMachineMessage(MachineNewMessageEvent& event)
 {
-    if (!event.nm) {
+    // Only machines shown on a card are of interest; the card keeps such a machine alive, so the
+    // pointer is safe to use once found (compared by pointer, never dereferenced before).
+    if (!event.nm || !findCard(event.nm)) {
         return;
     }
 
@@ -619,6 +675,14 @@ bool NetworkMachineManager::print(NetworkMachine* machine, PrintMode mode)
                                                                NotificationManager::NotificationLevel::WarningNotificationLevel, text);
     };
 
+    // The caller (Plater) keeps a raw pointer to the selected machine, which may have been
+    // destroyed since. Only use it if it is still the machine selected here; the local
+    // shared_ptr keeps it alive for the rest of this function.
+    std::shared_ptr<NetworkMachine> selected = selected_machine.lock();
+    if (selected.get() != machine) {
+        machine = nullptr;
+    }
+
     if (!machine) {
         create_error_notification(_u8L("There is no selected printer, go to zaxe machine carousel and select a printer first"));
         return false;
@@ -635,7 +699,8 @@ bool NetworkMachineManager::print(NetworkMachine* machine, PrintMode mode)
     }
 
     auto it = device_map.find(machine->ip);
-    if (it == device_map.end()) {
+    // A card at this ip that shows another (newer) connection does not count: select again.
+    if (it == device_map.end() || (it->second && it->second->machine() != selected)) {
         create_error_notification(_u8L("Selected printer cannot be found in network, please select a printer from Zaxe Machine Carousel"));
         return false;
     }
@@ -673,12 +738,20 @@ std::shared_ptr<ZaxeArchive> NetworkMachineManager::get_archive(bool support_mul
 
 void NetworkMachineManager::setSelected(NetworkMachine* machine)
 {
+    // Find the card by pointer; the caller's pointer is not dereferenced.
+    ZaxeDevice* selected_card = findCard(machine);
+    if (selected_card) {
+        selected_machine = selected_card->machine();
+    } else {
+        selected_machine.reset();
+    }
+
     for (auto& dev : device_map) {
         if (!dev.second) {
             continue;
         }
 
-        bool is_selected = dev.first == machine->ip;
+        bool is_selected = dev.second == selected_card;
         dev.second->setSelected(is_selected);
 
         if (is_selected) {

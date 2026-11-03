@@ -19,8 +19,11 @@ namespace Slic3r::GUI {
 class ZaxeDevice : public wxPanel
 {
 public:
-    ZaxeDevice(NetworkMachine* _nm, wxWindow* parent, wxPoint pos = wxDefaultPosition, wxSize size = wxDefaultSize);
+    ZaxeDevice(std::shared_ptr<NetworkMachine> _nm, wxWindow* parent, wxPoint pos = wxDefaultPosition, wxSize size = wxDefaultSize);
     ~ZaxeDevice();
+
+    // The machine shown by this card; the card keeps it alive.
+    const std::shared_ptr<NetworkMachine>& machine() const { return nm_owner; }
 
     void updateStates();
     void updateProgressValue();
@@ -49,6 +52,7 @@ public:
     void setSelected(bool is_selected);
 
 private:
+    std::shared_ptr<NetworkMachine> nm_owner; // keeps nm alive as long as the card exists.
     NetworkMachine* nm;
     wxTimer*        timer;
     wxTimer*        highlight_timer;
