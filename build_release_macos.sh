@@ -319,6 +319,68 @@ function verify_python_runtime() {
     fi
 }
 
+# --- Camera player (ffplay) ---------------------------------------------------
+# ZaxeDevice::switch_cam_on() starts Contents/MacOS/ffplay. The binaries are
+# built by scripts/build_ffplay_macos.sh into package/bin (not in git). The app
+# must get an ffplay of its own architecture: an x86_64 ffplay inside an arm64
+# app needs Rosetta and triggers macOS's "Intel-based apps" warning.
+FFPLAY_DIR="$PROJECT_DIR/package/bin"
+
+# Print the ffplay binary to ship for $1 (arm64, x86_64 or universal).
+# A thin binary is preferred; ffplay_universal covers either architecture.
+function select_ffplay() {
+    local arch="$1"
+    local candidates
+    case "$arch" in
+        arm64|x86_64) candidates="ffplay_$arch ffplay_universal" ;;
+        universal) candidates="ffplay_universal" ;;
+        *) echo "ERROR: no ffplay mapping for architecture '$arch'" >&2; return 1 ;;
+    esac
+    local c
+    for c in $candidates; do
+        if [ -f "$FFPLAY_DIR/$c" ]; then
+            echo "$FFPLAY_DIR/$c"
+            return 0
+        fi
+    done
+    echo "ERROR: no ffplay for the $arch build in $FFPLAY_DIR (looked for: $candidates)." >&2
+    echo "       Build it with scripts/build_ffplay_macos.sh, then run this script again." >&2
+    return 1
+}
+
+# Copy the matching ffplay into the app bundle $2 for architecture $1 and check
+# that it contains the needed slices and links only against system libraries.
+function install_ffplay() {
+    local arch="$1"
+    local app="$2"
+    local src
+    src=$(select_ffplay "$arch") || exit 1
+    local needed="$arch"
+    [ "$arch" = "universal" ] && needed="arm64 x86_64"
+    local have
+    have=$(lipo -archs "$src")
+    local a
+    for a in $needed; do
+        case " $have " in
+            *" $a "*) ;;
+            *) echo "ERROR: $src has no $a slice (lipo -archs: $have)." >&2
+               echo "       Rebuild it with scripts/build_ffplay_macos.sh." >&2
+               exit 1 ;;
+        esac
+        local bad
+        bad=$(otool -arch "$a" -L "$src" | tail -n +2 | awk '{print $1}' | grep -v -E '^(/System/Library/|/usr/lib/)' || true)
+        if [ -n "$bad" ]; then
+            echo "ERROR: $src ($a) links against non-system libraries:" >&2
+            echo "$bad" >&2
+            echo "       Rebuild it with scripts/build_ffplay_macos.sh." >&2
+            exit 1
+        fi
+    done
+    echo "Installing $(basename "$src") as $app/Contents/MacOS/ffplay"
+    cp "$src" "$app/Contents/MacOS/ffplay"
+    chmod 755 "$app/Contents/MacOS/ffplay"
+}
+
 function build_slicer() {
     # iterate over two architectures: x86_64 and arm64
     for _ARCH in x86_64 arm64; do
@@ -385,8 +447,8 @@ function build_slicer() {
 
             verify_python_runtime ./XDesktop.app
 
-            # todo: ffplay_arm64 has zstd dependency
-            cp ../../package/bin/ffplay_x86_64 ./XDesktop.app/Contents/MacOS/ffplay
+            # Camera player (ZaxeDevice::switch_cam_on) matching this build's architecture
+            install_ffplay "$_ARCH" ./XDesktop.app
 
             # Copy XDesktop_profile_validator.app if it exists
             if [ -f "../src$BUILD_DIR_CONFIG_SUBDIR/XDesktop_profile_validator.app/Contents/MacOS/XDesktop_profile_validator" ]; then
@@ -449,9 +511,13 @@ function build_universal() {
     UNIVERSAL_APP="$PROJECT_BUILD_DIR/XDesktop/XDesktop.app"
     rm -rf "$UNIVERSAL_APP"
     cp -R "$ARM64_APP" "$UNIVERSAL_APP"
+    # ffplay is not lipo'd from the two app bundles: they may already carry
+    # ffplay_universal, which lipo cannot merge again. Ship ffplay_universal.
+    rm -f "$UNIVERSAL_APP/Contents/MacOS/ffplay"
 
     echo "Creating universal binaries for XDesktop.app..."
     lipo_dir "$UNIVERSAL_APP" "$X86_64_APP"
+    install_ffplay universal "$UNIVERSAL_APP"
     echo "Universal XDesktop.app created at $UNIVERSAL_APP"
     verify_python_runtime "$UNIVERSAL_APP"
 
