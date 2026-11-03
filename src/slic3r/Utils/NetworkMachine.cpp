@@ -40,25 +40,45 @@ void NetworkMachine::run()
 {
     // This runs on the detached runnerThread, which holds its own shared_ptr to this machine
     // (see NetworkMachineContainer::addMachine), so removing the container entry cannot free it here.
-    try {
+    {
         net::io_context ioc; // The io_context is required for websocket I/O
-        auto ws = make_shared<Websocket>(ip, port, ioc); // Run the websocket for this machine.
-        ws->addReadEventHandler(boost::bind(&NetworkMachine::onWSRead, this, _1));
-        ws->addConnectEventHandler(boost::bind(&NetworkMachine::onWSConnect, this));
-        ws->addErrorEventHandler(boost::bind(&NetworkMachine::onWSError, this, _1));
-        m_ws = ws.get();
-        ws->run();
-        ioc.run(); // Run the I/O service.
-    } catch (const std::exception& e) {
-        BOOST_LOG_TRIVIAL(warning) << boost::format("Networkmachine - run: exception [%1%] on machine [%2% - %3%].") % e.what() % name % ip;
-    } catch (...) {
-        BOOST_LOG_TRIVIAL(warning) << boost::format("Networkmachine - run: unknown exception on machine [%1% - %2%].") % name % ip;
+        try {
+            auto ws = make_shared<Websocket>(ip, port, ioc); // Run the websocket for this machine.
+            ws->addReadEventHandler(boost::bind(&NetworkMachine::onWSRead, this, _1));
+            ws->addConnectEventHandler(boost::bind(&NetworkMachine::onWSConnect, this));
+            ws->addErrorEventHandler(boost::bind(&NetworkMachine::onWSError, this, _1));
+            {
+                std::lock_guard<std::mutex> lock(m_ws_mtx);
+                m_ws = ws;
+            }
+            // shutdown() before this point found no websocket to close; honour it here.
+            if (m_running) {
+                ws->run(); // starts the asynchronous connect.
+                ioc.run(); // Run the I/O service.
+            }
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(warning) << boost::format("Networkmachine - run: exception [%1%] on machine [%2% - %3%].") % e.what() % name % ip;
+        } catch (...) {
+            BOOST_LOG_TRIVIAL(warning) << boost::format("Networkmachine - run: unknown exception on machine [%1% - %2%].") % name % ip;
+        }
+        // Drop the websocket before its io_context goes away. From now on send() and shutdown()
+        // are no-ops; handlers still queued in ioc are destroyed with it.
+        std::lock_guard<std::mutex> lock(m_ws_mtx);
+        m_ws.reset();
     }
     // The session is over. Make sure the GUI is told once, so the container entry is removed
     // and this ip can be connected again later.
     if (!m_close_posted)
         onWSError("Connection finished.");
     m_finished = true;
+}
+
+void NetworkMachine::shutdown()
+{
+    m_running = false;
+    std::lock_guard<std::mutex> lock(m_ws_mtx);
+    if (m_ws)
+        m_ws->close(); // only posts to the io thread, never blocks the caller.
 }
 
 void NetworkMachine::onWSConnect()
@@ -297,7 +317,12 @@ void NetworkMachine::send(ptree pt)
 {
     stringstream ss;
     json_parser::write_json(ss, pt);
-    m_ws->send(ss.str());
+    std::lock_guard<std::mutex> lock(m_ws_mtx);
+    if (!m_ws) {
+        BOOST_LOG_TRIVIAL(warning) << boost::format("Networkmachine - not connected, command dropped on machine [%1% - %2%].") % name % ip;
+        return;
+    }
+    m_ws->send(ss.str()); // only posts to the io thread.
 }
 
 NetworkMachine::~NetworkMachine()

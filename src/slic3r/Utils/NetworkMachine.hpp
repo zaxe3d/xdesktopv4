@@ -182,7 +182,8 @@ public:
     void fw_update();
     void set_bed_ready();
 
-    void shutdown() { m_running = false; }
+    // Stops reporting events and closes the websocket on its io thread, so run() returns.
+    void shutdown();
     // True once run() has returned: the connection attempt or session is over and its close
     // event (if any) has already been posted.
     bool isFinished() const { return m_finished.load(); }
@@ -231,10 +232,14 @@ private:
     void request(const std::string& command, const std::string& pin = ""); // does a request with intended command on device.
     void send(ptree pt); // sends ptree as json string to websocket (m_ws).
 
-    Websocket* m_ws; // websocket
+    // Websocket of the running session; set and reset by run() on the io thread, used by send()
+    // and shutdown() on the GUI thread. Only accessed under m_ws_mtx, and only while it is set
+    // does its io_context exist.
+    std::shared_ptr<Websocket> m_ws;
+    std::mutex m_ws_mtx;
     wxBitmap m_avatar; // avatar image via FTP.
     boost::mutex m_avatarMtx; // allows read operations on m_avatar without locking.
-    bool m_running{true}; // cleared by shutdown(); not set in run() so a shutdown before the thread starts is kept.
+    std::atomic<bool> m_running{true}; // cleared by shutdown(); not set in run() so a shutdown before the thread starts is kept.
     std::atomic<bool> m_finished{false}; // set at the end of run().
     std::atomic<bool> m_close_posted{false}; // only one EVT_MACHINE_CLOSE per machine.
 

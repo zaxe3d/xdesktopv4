@@ -5,10 +5,13 @@
 #include <boost/beast/core.hpp>
 #include <boost/beast/websocket.hpp>
 #include <boost/asio/connect.hpp>
+#include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/strand.hpp>
 #include <boost/chrono.hpp>
 #include <boost/thread/thread.hpp>
+
+#include <deque>
 
 namespace beast = boost::beast;         // from <boost/beast.hpp>
 namespace http = beast::http;           // from <boost/beast/http.hpp>
@@ -29,7 +32,8 @@ public:
 
     void run(); // starts the asynchronous connect; then run the io_context in this thread.
 
-    void send(string message); // sends message to websocket.
+    void send(string message); // queues a message; thread safe, dropped if not connected.
+    void close(); // closes the connection on the io thread; thread safe.
 
     // signals
     typedef sig::signal<void ()> ConnectEvent;
@@ -55,6 +59,10 @@ private:
     void onHandshake(beast::error_code ec);
     void onRead(beast::error_code ec, size_t bytesTransferred);
     void fail(const string& message); // emits onErrorSignal at most once.
+    void queueWrite(string message);
+    void doWrite();
+    void onWrite(beast::error_code ec, size_t bytesTransferred);
+    void doClose();
 
     websocket::stream<beast::tcp_stream> m_ws; // socket.
     beast::flat_buffer m_buffer; // buffer.
@@ -62,7 +70,13 @@ private:
 
     string m_host;
     int m_port;
-    bool m_failed{false}; // only touched on the io thread.
+    net::io_context::executor_type m_executor; // the io thread; used to hand over send()/close().
+
+    // Only touched on the io thread.
+    bool m_failed{false};
+    bool m_connected{false};
+    bool m_closing{false};
+    std::deque<string> m_writeQueue; // one async_write at a time.
 };
 } // namespace Slic3r
 #endif // slic3r_WebSocket_hpp_
