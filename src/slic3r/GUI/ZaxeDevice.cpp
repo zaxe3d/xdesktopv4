@@ -9,6 +9,10 @@
 #include "GUI_App.hpp"
 #include "NotificationManager.hpp"
 
+#include <set>
+
+#include <boost/filesystem.hpp>
+
 namespace Slic3r::GUI {
 const wxString gray100{"#F2F4F7"};
 const wxString gray200{"#EAECF0"};
@@ -952,7 +956,17 @@ std::string ZaxeDevice::get_cover_file_name() const
     if (!capabilities.hasPrinterCover() || model_str == "z3s" || model_str == "z3+")
         model_str = "z3";
 
-    return "zaxe_printer_" + model_str;
+    // A model may be recognised before its card image ships (resources/images/zaxe_printer_<model>.png):
+    // use the Z3 image until the file exists, and log the fallback once per model.
+    const std::string cover = "zaxe_printer_" + model_str;
+    if (model_str != "z3" && !boost::filesystem::exists(Slic3r::var(cover + ".png")) &&
+        !boost::filesystem::exists(Slic3r::var(cover + ".svg"))) {
+        static std::set<std::string> logged_models;
+        if (logged_models.insert(model_str).second)
+            BOOST_LOG_TRIVIAL(info) << "No card image " << cover << ".png in resources/images, using zaxe_printer_z3";
+        return "zaxe_printer_z3";
+    }
+    return cover;
 }
 
 wxString ZaxeDevice::get_remaining_filament() const

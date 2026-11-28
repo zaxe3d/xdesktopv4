@@ -141,7 +141,7 @@ void NetworkMachine::onWSRead(string message)
             attr->nozzle = pt.get<string>("nozzle", "0.4");
             attr->is_lite = is_there(attr->device_model, {"lite", "x3"});
             attr->is_http = pt.get<string>("protocol", "") == "http";
-            attr->is_none_TLS = is_there(attr->device_model, {"z2", "z3", "z4", "x4"}) || attr->is_lite;
+            attr->is_none_TLS = is_there(attr->device_model, {"z2", "z3", "z4", "x4", "zmaxduex"}) || attr->is_lite;
             // printing
             attr->printing_file = pt.get<string>("filename", "");
             attr->elapsed_time = pt.get<float>("elapsed_time", 0);

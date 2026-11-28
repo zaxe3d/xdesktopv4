@@ -7,29 +7,29 @@ ZaxeDeviceCapabilities::ZaxeDeviceCapabilities(NetworkMachine* _nm)
     , version(Semver(nm->attr->firmware_version.GetMajor(), nm->attr->firmware_version.GetMinor(), nm->attr->firmware_version.GetMicro()))
 {}
 
-bool ZaxeDeviceCapabilities::hasRemoteUpdate() const { return is_there(nm->attr->device_model, {"z3", "z4", "x4"}); }
+bool ZaxeDeviceCapabilities::hasRemoteUpdate() const { return is_there(nm->attr->device_model, {"z3", "z4", "x4", "zmaxduex"}); }
 
 bool ZaxeDeviceCapabilities::canToggleLeds() const
 {
-    return is_there(nm->attr->device_model, {"z3", "z4", "x4"}) && version >= Semver(3, 5, 70);
+    return is_there(nm->attr->device_model, {"z3", "z4", "x4", "zmaxduex"}) && version >= Semver(3, 5, 70);
 }
 
-bool ZaxeDeviceCapabilities::hasStl() const { return is_there(nm->attr->device_model, {"z2", "z3", "z4", "x4"}); }
+bool ZaxeDeviceCapabilities::hasStl() const { return is_there(nm->attr->device_model, {"z2", "z3", "z4", "x4", "zmaxduex"}); }
 
-bool ZaxeDeviceCapabilities::hasThumbnails() const { return is_there(nm->attr->device_model, {"z1", "z2", "z3", "z4", "x4"}); }
+bool ZaxeDeviceCapabilities::hasThumbnails() const { return is_there(nm->attr->device_model, {"z1", "z2", "z3", "z4", "x4", "zmaxduex"}); }
 
-bool ZaxeDeviceCapabilities::hasCam() const { return is_there(nm->attr->device_model, {"z2", "z3", "z4", "x4"}); }
+bool ZaxeDeviceCapabilities::hasCam() const { return is_there(nm->attr->device_model, {"z2", "z3", "z4", "x4", "zmaxduex"}); }
 
-bool ZaxeDeviceCapabilities::hasSnapshot() const { return is_there(nm->attr->device_model, {"z1", "z2", "z3", "z4", "x4"}); }
+bool ZaxeDeviceCapabilities::hasSnapshot() const { return is_there(nm->attr->device_model, {"z1", "z2", "z3", "z4", "x4", "zmaxduex"}); }
 
-bool ZaxeDeviceCapabilities::canUnloadFilament() const { return is_there(nm->attr->device_model, {"z1", "z2", "z3", "z4", "x4"}); }
+bool ZaxeDeviceCapabilities::canUnloadFilament() const { return is_there(nm->attr->device_model, {"z1", "z2", "z3", "z4", "x4", "zmaxduex"}); }
 
 bool ZaxeDeviceCapabilities::canPrintMultiPlate() const
 {
-    return is_there(nm->attr->device_model, {"z3", "z4", "x4"}) && version >= Semver(3, 5, 78);
+    return is_there(nm->attr->device_model, {"z3", "z4", "x4", "zmaxduex"}) && version >= Semver(3, 5, 78);
 }
 
-bool ZaxeDeviceCapabilities::hasPrinterCover() const { return is_there(nm->attr->device_model, {"z1", "z3", "x1", "x2", "x3", "x4"}); };
+bool ZaxeDeviceCapabilities::hasPrinterCover() const { return is_there(nm->attr->device_model, {"z1", "z3", "x1", "x2", "x3", "x4", "zmaxduex"}); };
 
 ZaxeDeviceCapabilities::TransferType ZaxeDeviceCapabilities::getUploadType() const
 {
