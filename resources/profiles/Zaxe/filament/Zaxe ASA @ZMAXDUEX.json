@@ -1,0 +1,38 @@
+{
+  "type": "filament",
+  "name": "Zaxe ASA @ZMAXDUEX",
+  "inherits": "Zaxe_filament_asa",
+  "from": "system",
+  "setting_id": "GFSA02_05",
+  "instantiation": "true",
+  "compatible_printers": [
+    "Zaxe ZMAXDUEX - 0.6 nozzle"
+  ],
+  "filament_max_volumetric_speed": [
+    "21"
+  ],
+  "pressure_advance": [
+    "0.04"
+  ],
+  "filament_flow_ratio": [
+    "0.98"
+  ],
+  "nozzle_temperature": [
+    "255"
+  ],
+  "nozzle_temperature_initial_layer": [
+    "255"
+  ],
+  "hot_plate_temp": [
+    "100"
+  ],
+  "hot_plate_temp_initial_layer": [
+    "100"
+  ],
+  "textured_plate_temp": [
+    "100"
+  ],
+  "textured_plate_temp_initial_layer": [
+    "100"
+  ]
+}

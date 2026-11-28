@@ -1,6 +1,6 @@
 {
   "name": "Zaxe",
-  "version": "02.00.32.00",
+  "version": "02.00.32.02",
   "url": "",
   "force_update": "0",
   "description": "Zaxe configurations",
@@ -24,6 +24,10 @@
     {
       "name": "Z3",
       "sub_path": "machine/Z3.json"
+    },
+    {
+      "name": "ZMAXDUEX",
+      "sub_path": "machine/ZMAXDUEX.json"
     }
   ],
   "process_list": [
@@ -358,6 +362,30 @@
     {
       "name": "0.20mm, Normal @X4 0.4mm",
       "sub_path": "process/0.20mm, Normal @X4 0.4mm.json"
+    },
+    {
+      "name": "zaxe_process_ZMAXDUEX_common",
+      "sub_path": "process/zaxe_process_ZMAXDUEX_common.json"
+    },
+    {
+      "name": "zaxe_process_ZMAXDUEX_0.6_nozzle_common",
+      "sub_path": "process/zaxe_process_ZMAXDUEX_0.6_nozzle_common.json"
+    },
+    {
+      "name": "0.24mm, High @ZMAXDUEX 0.6mm",
+      "sub_path": "process/0.24mm, High @ZMAXDUEX 0.6mm.json"
+    },
+    {
+      "name": "0.30mm, Recommended @ZMAXDUEX 0.6mm",
+      "sub_path": "process/0.30mm, Recommended @ZMAXDUEX 0.6mm.json"
+    },
+    {
+      "name": "0.36mm, Normal @ZMAXDUEX 0.6mm",
+      "sub_path": "process/0.36mm, Normal @ZMAXDUEX 0.6mm.json"
+    },
+    {
+      "name": "0.45mm, Fast @ZMAXDUEX 0.6mm",
+      "sub_path": "process/0.45mm, Fast @ZMAXDUEX 0.6mm.json"
     }
   ],
   "filament_list": [
@@ -1152,6 +1180,26 @@
     {
       "name": "colorFaBB PA-CF @Z3",
       "sub_path": "filament/colorFaBB PA-CF @Z3.json"
+    },
+    {
+      "name": "Zaxe PLA @ZMAXDUEX",
+      "sub_path": "filament/Zaxe PLA @ZMAXDUEX.json"
+    },
+    {
+      "name": "Zaxe PETG @ZMAXDUEX",
+      "sub_path": "filament/Zaxe PETG @ZMAXDUEX.json"
+    },
+    {
+      "name": "Zaxe ABS @ZMAXDUEX",
+      "sub_path": "filament/Zaxe ABS @ZMAXDUEX.json"
+    },
+    {
+      "name": "Zaxe ASA @ZMAXDUEX",
+      "sub_path": "filament/Zaxe ASA @ZMAXDUEX.json"
+    },
+    {
+      "name": "Zaxe FLEX @ZMAXDUEX",
+      "sub_path": "filament/Zaxe FLEX @ZMAXDUEX.json"
     }
   ],
   "machine_list": [
@@ -1226,6 +1274,14 @@
     {
       "name": "Zaxe X4 - 0.4 nozzle",
       "sub_path": "machine/Zaxe X4 - 0.4 nozzle.json"
+    },
+    {
+      "name": "Zaxe_machine_ZMAXDUEX_common",
+      "sub_path": "machine/Zaxe_machine_ZMAXDUEX_common.json"
+    },
+    {
+      "name": "Zaxe ZMAXDUEX - 0.6 nozzle",
+      "sub_path": "machine/Zaxe ZMAXDUEX - 0.6 nozzle.json"
     }
   ]
 }

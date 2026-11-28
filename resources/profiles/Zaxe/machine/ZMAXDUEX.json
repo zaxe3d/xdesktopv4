@@ -1,0 +1,13 @@
+{
+    "type": "machine_model",
+    "name": "ZMAXDUEX",
+    "model_id": "ZMAXDUEX",
+    "nozzle_diameter": "0.6",
+    "machine_tech": "FFF",
+    "family": "Z3",
+    "bed_model": "zmax_bed_v1.stl",
+    "bed_texture": "z3_bed_texture_v2.svg",
+    "hotend_model": "",
+    "default_bed_type": "Textured PEI Plate",
+    "default_materials": "Zaxe ABS @ZMAXDUEX;Zaxe ASA @ZMAXDUEX;Zaxe FLEX @ZMAXDUEX;Zaxe PETG @ZMAXDUEX;Zaxe PLA @ZMAXDUEX"
+}
