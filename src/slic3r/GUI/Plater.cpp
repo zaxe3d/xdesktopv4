@@ -3781,48 +3781,74 @@ Sidebar::Sidebar(Plater *parent, wxBoxSizer* side_tools)
                 return nullptr;
             };
 
-            auto select_printer_preset = [&]() -> bool {
+            // Result of selecting one of the device's presets. Cancelled: the preset is installed, but the
+            // user cancelled the switch (unsaved changes dialog), which must not be treated as "not found".
+            enum class SelectResult { Selected, NotFound, Cancelled };
+            bool presets_changed = false;
+
+            auto select_printer_preset = [&]() -> SelectResult {
                 PresetBundle* bundle = wxGetApp().preset_bundle;
                 const Preset* preset = find_visible_preset(bundle->printers, printer);
                 if (preset == nullptr) {
                     BOOST_LOG_TRIVIAL(info) << "Prepare: printer preset not installed: " << printer;
-                    return false;
+                    return SelectResult::NotFound;
                 }
                 const std::string preset_name = preset->name;
                 if (bundle->printers.get_selected_preset_name() == preset_name && !bundle->physical_printers.has_selection()) {
                     BOOST_LOG_TRIVIAL(info) << "Prepare: printer preset already selected: " << preset_name;
-                    return true;
+                    return SelectResult::Selected;
                 }
                 const std::string old_preset_name = bundle->printers.get_edited_preset().name;
                 bool              selected        = false;
                 bundle->physical_printers.unselect_printer();
                 p->plater->update_objects_position_when_select_preset([&]() {
+                    wxWindowUpdateLocker noUpdates(filament_panel());
                     selected = wxGetApp().get_tab(Preset::TYPE_PRINTER)->select_preset(preset_name);
                     p->plater->on_config_change(wxGetApp().preset_bundle->full_config());
                 });
+                // Tab::select_preset() returns false only when the switch was cancelled.
+                if (!selected) {
+                    BOOST_LOG_TRIVIAL(info) << "Prepare: selection cancelled by the user (printer preset " << preset_name << ")";
+                    return SelectResult::Cancelled;
+                }
+                presets_changed = true;
                 if (old_preset_name != preset_name && wxGetApp().app_config->get("auto_calculate_flush") == "all")
                     auto_calc_flushing_volumes(-1);
                 const std::string now_selected = bundle->printers.get_selected_preset_name();
                 BOOST_LOG_TRIVIAL(info) << "Prepare: selecting printer preset " << preset_name << " (previous: " << old_preset_name
                                         << "), selected now: " << now_selected;
-                return selected && now_selected == preset_name;
+                return now_selected == preset_name ? SelectResult::Selected : SelectResult::NotFound;
             };
 
-            auto select_filament_preset = [&](const std::string& filament_name) -> bool {
+            auto select_filament_preset = [&](const std::string& filament_name) -> SelectResult {
                 PresetBundle* bundle = wxGetApp().preset_bundle;
                 const Preset* preset = find_visible_preset(bundle->filaments, filament_name);
                 if (preset == nullptr || bundle->filament_presets.empty()) {
                     BOOST_LOG_TRIVIAL(info) << "Prepare: filament preset not installed: " << filament_name;
-                    return false;
+                    return SelectResult::NotFound;
                 }
                 const std::string preset_name = preset->name;
                 if (bundle->filament_presets[0] == preset_name) {
                     BOOST_LOG_TRIVIAL(info) << "Prepare: filament preset already selected: " << preset_name;
-                    return true;
+                    return SelectResult::Selected;
                 }
+                const std::string old_preset_name = bundle->filament_presets[0];
                 bundle->set_filament_preset(0, preset_name);
+                bool selected = false;
+                {
+                    wxWindowUpdateLocker noUpdates(filament_panel());
+                    selected = wxGetApp().get_tab(Preset::TYPE_FILAMENT)->select_preset(preset_name);
+                }
+                if (!selected) {
+                    // Keep slot 0 on the preset the filament tab still shows.
+                    bundle->set_filament_preset(0, old_preset_name);
+                    if (!p->combos_filament.empty())
+                        p->combos_filament.front()->update();
+                    BOOST_LOG_TRIVIAL(info) << "Prepare: selection cancelled by the user (filament preset " << preset_name << ")";
+                    return SelectResult::Cancelled;
+                }
+                presets_changed = true;
                 wxGetApp().plater()->update_project_dirty_from_presets();
-                wxGetApp().get_tab(Preset::TYPE_FILAMENT)->select_preset(preset_name);
                 bundle->export_selections(*wxGetApp().app_config);
                 update_dynamic_filament_list();
                 p->plater->on_filament_change(0);
@@ -3833,7 +3859,18 @@ Sidebar::Sidebar(Plater *parent, wxBoxSizer* side_tools)
                     auto_calc_flushing_volumes(0);
                 BOOST_LOG_TRIVIAL(info) << "Prepare: selecting filament preset " << preset_name
                                         << ", selected now: " << bundle->filament_presets[0];
-                return bundle->filament_presets[0] == preset_name;
+                return bundle->filament_presets[0] == preset_name ? SelectResult::Selected : SelectResult::NotFound;
+            };
+
+            // Same tail as Plater::priv::on_select_preset(): mark the change, invalidate the slice results and
+            // refresh the Settings tab printer / filament labels. Run once, after all selections.
+            auto finish_preset_selection = [&]() {
+                if (!presets_changed)
+                    return;
+                Slic3r::put_other_changes();
+                for (auto plate : p->plater->get_partplate_list().get_plate_list())
+                    plate->update_slice_result_valid_state(false);
+                on_select_preset();
             };
 
             const bool        filament_needed = _nm->states->filamentPresent && !case_insensitive_compare(_nm->attr->material, "custom");
@@ -3843,20 +3880,34 @@ Sidebar::Sidebar(Plater *parent, wxBoxSizer* side_tools)
                                     << _nm->attr->nozzle << " material " << _nm->attr->material << " -> printer preset " << printer
                                     << ", filament preset " << (filament_needed ? filament_name : std::string("(not needed)"));
 
+            bool cancelled = false;
             for (int i = 0; i < 2; ++i) {
-                is_printer_found = select_printer_preset();
+                const SelectResult printer_result = select_printer_preset();
+                if (printer_result == SelectResult::Cancelled) {
+                    cancelled = true;
+                    break;
+                }
+                is_printer_found = printer_result == SelectResult::Selected;
                 if (!is_printer_found)
                     hide_preset_details = false;
 
                 if (!filament_needed) {
                     is_filament_found   = true;
                     hide_preset_details = false;
-                } else {
+                } else if (is_printer_found) {
                     // Only look for the filament once the device's printer is selected: the filament
                     // presets are compatible with one printer model each (@X4, @Z3S, ...).
-                    is_filament_found = is_printer_found && select_filament_preset(filament_name);
+                    const SelectResult filament_result = select_filament_preset(filament_name);
+                    if (filament_result == SelectResult::Cancelled) {
+                        cancelled = true;
+                        break;
+                    }
+                    is_filament_found = filament_result == SelectResult::Selected;
                     if (!is_filament_found)
                         hide_preset_details = false;
+                } else {
+                    is_filament_found   = false;
+                    hide_preset_details = false;
                 }
 
                 if (is_printer_found && is_filament_found) {
@@ -3877,6 +3928,14 @@ Sidebar::Sidebar(Plater *parent, wxBoxSizer* side_tools)
                     if (!is_filament_found)
                         BOOST_LOG_TRIVIAL(warning) << "Prepare: filament preset still missing after easy load preset: " << filament_name;
                 }
+            }
+
+            finish_preset_selection();
+
+            if (cancelled) {
+                // The user kept the current presets: no easy load preset, no "cannot be found" dialog.
+                e.Skip();
+                return;
             }
 
             auto ask_for_conf_wizard = [&](auto _question, auto _page) {
