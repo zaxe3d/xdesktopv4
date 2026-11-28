@@ -1311,6 +1311,7 @@ void GuideFrame::select(const GUI_App::elements_from_pages_t& element_list)
     }
 
     bool modified = false;
+    std::string matched; // for the log: what will be installed.
 
     if (!element_list.filaments.empty()) {
         std::string section = "filament";
@@ -1321,6 +1322,7 @@ void GuideFrame::select(const GUI_App::elements_from_pages_t& element_list)
                     if (preset_name.rfind(el, 0) == 0) {
                         m_ProfileJson[section][preset_name]["selected"] = 1;
                         modified                                        = true;
+                        matched += " [filament " + preset_name + "]";
                     }
                 }
             }
@@ -1353,6 +1355,9 @@ void GuideFrame::select(const GUI_App::elements_from_pages_t& element_list)
                         }
                         nozzle_selected += el.second;
                         m_ProfileJson[section][m]["nozzle_selected"] = nozzle_selected;
+                        // A matched printer is installed even if no filament matched.
+                        modified = true;
+                        matched += " [printer " + model_name + " " + el.second + "]";
                         break;
                     }
                 }
@@ -1361,8 +1366,15 @@ void GuideFrame::select(const GUI_App::elements_from_pages_t& element_list)
     }
 
     if (!modified) {
+        std::string requested;
+        for (const auto& p : element_list.printers)
+            requested += " [printer " + p.first + " " + p.second + "]";
+        for (const auto& f : element_list.filaments)
+            requested += " [filament " + f + "]";
+        BOOST_LOG_TRIVIAL(warning) << "GuideFrame::select - no matching printer or filament profile for:" << requested;
         return;
     }
+    BOOST_LOG_TRIVIAL(info) << "GuideFrame::select - installing:" << matched;
 
     SaveProfile();
 
