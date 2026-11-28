@@ -11,6 +11,7 @@ permissions: {}
 
 jobs:
   cancel:
+    if: github.repository == 'OrcaSlicer/OrcaSlicer'
     # Matches the concurrency group in build_all.yml, so joining it cancels the pull
     # request's unfinished Build all run.
     concurrency:

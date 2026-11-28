@@ -35,6 +35,7 @@ permissions:
 
 jobs:
   check_profiles:
+    if: github.repository == 'OrcaSlicer/OrcaSlicer'
     # This job name is the check-run name pr-merge-bot.yml requires before a
     # delegated merge. Renaming it silently disables that gate.
     name: Check profiles

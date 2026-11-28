@@ -6,6 +6,7 @@ on:
 
 jobs:
   update_translation:
+    if: github.repository == 'OrcaSlicer/OrcaSlicer'
     name: Update translation
     runs-on: ubuntu-latest
     steps:  

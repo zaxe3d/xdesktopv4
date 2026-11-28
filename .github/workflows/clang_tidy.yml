@@ -35,6 +35,7 @@ concurrency:
 
 jobs:
   clang_tidy:
+    if: github.repository == 'OrcaSlicer/OrcaSlicer'
     # Branch protection requires this check by name. Renaming the job disables
     # that gate.
     name: clang-tidy

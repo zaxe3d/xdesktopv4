@@ -16,6 +16,7 @@ permissions: {}
 
 jobs:
   shellcheck:
+    if: github.repository == 'OrcaSlicer/OrcaSlicer'
     name: Shellcheck
     runs-on: ubuntu-latest
     steps:

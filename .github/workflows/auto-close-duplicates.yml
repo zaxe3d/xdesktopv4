@@ -7,6 +7,7 @@ on:
 
 jobs:
   auto-close-duplicates:
+    if: github.repository == 'OrcaSlicer/OrcaSlicer'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
