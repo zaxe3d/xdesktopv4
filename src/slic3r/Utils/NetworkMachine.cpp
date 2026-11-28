@@ -87,7 +87,12 @@ void NetworkMachine::onWSConnect()
 
 void NetworkMachine::onWSError(string message)
 {
-    BOOST_LOG_TRIVIAL(warning) << boost::format("Networkmachine - WS error: %1% on machine [%2% - %3%].") % message % name % ip;
+    if (m_running) {
+        BOOST_LOG_TRIVIAL(warning) << boost::format("Networkmachine - WS error: %1% on machine [%2% - %3%].") % message % name % ip;
+    } else {
+        // shutdown() closed the connection on purpose (app exit, machine removed): not an error.
+        BOOST_LOG_TRIVIAL(info) << boost::format("Networkmachine - closed by shutdown: %1% on machine [%2% - %3%].") % message % name % ip;
+    }
     if (m_close_posted.exchange(true)) return; // already reported.
     if (!m_running) return;
     MachineEvent evt(EVT_MACHINE_CLOSE, this, wxID_ANY);
