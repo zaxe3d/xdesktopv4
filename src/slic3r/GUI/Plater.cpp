@@ -3771,68 +3771,111 @@ Sidebar::Sidebar(Plater *parent, wxBoxSizer* side_tools)
             bool is_filament_found   = false;
             bool hide_preset_details = true;
 
-            for (int i = 0; i < 2; ++i) {
-                const auto& printers                    = p->combo_printer->GetValues();
-                std::string current_printer_preset_name = wxGetApp().preset_bundle->get_preset_name_by_alias(Preset::TYPE_PRINTER,
-                                                                                                             Preset::remove_suffix_modified(
-                                                                                                                 printer));
-                if (auto it = std::find_if(printers.begin(), printers.end(),
-                                           [&](const auto& p) {
-                                               std::string preset_name =
-                                                   wxGetApp().preset_bundle->get_preset_name_by_alias(Preset::TYPE_PRINTER,
-                                                                                                      Preset::remove_suffix_modified(
-                                                                                                          p.ToUTF8().data()));
-                                               return case_insensitive_compare(preset_name, current_printer_preset_name);
-                                           });
-                    it != printers.end()) {
-                    p->combo_printer->SelectAndNotify(std::distance(printers.begin(), it));
-                    is_printer_found = true;
-                } else {
-                    is_printer_found    = false;
-                    hide_preset_details = false;
-                }
+            // The printer combo lists system printers by printer_model ("X4"), not by preset name, so the
+            // device's presets are looked up by name in the preset collections and selected the same way
+            // Plater::priv::on_select_preset() applies a selection made in the combo.
+            auto find_visible_preset = [](const PresetCollection& presets, const std::string& name) -> const Preset* {
+                for (const Preset& preset : presets.get_presets())
+                    if (preset.is_visible && case_insensitive_compare(preset.name, name))
+                        return &preset;
+                return nullptr;
+            };
 
-                if (!_nm->states->filamentPresent || case_insensitive_compare(_nm->attr->material, "custom")) {
+            auto select_printer_preset = [&]() -> bool {
+                PresetBundle* bundle = wxGetApp().preset_bundle;
+                const Preset* preset = find_visible_preset(bundle->printers, printer);
+                if (preset == nullptr) {
+                    BOOST_LOG_TRIVIAL(info) << "Prepare: printer preset not installed: " << printer;
+                    return false;
+                }
+                const std::string preset_name = preset->name;
+                if (bundle->printers.get_selected_preset_name() == preset_name && !bundle->physical_printers.has_selection()) {
+                    BOOST_LOG_TRIVIAL(info) << "Prepare: printer preset already selected: " << preset_name;
+                    return true;
+                }
+                const std::string old_preset_name = bundle->printers.get_edited_preset().name;
+                bool              selected        = false;
+                bundle->physical_printers.unselect_printer();
+                p->plater->update_objects_position_when_select_preset([&]() {
+                    selected = wxGetApp().get_tab(Preset::TYPE_PRINTER)->select_preset(preset_name);
+                    p->plater->on_config_change(wxGetApp().preset_bundle->full_config());
+                });
+                if (old_preset_name != preset_name && wxGetApp().app_config->get("auto_calculate_flush") == "all")
+                    auto_calc_flushing_volumes(-1);
+                const std::string now_selected = bundle->printers.get_selected_preset_name();
+                BOOST_LOG_TRIVIAL(info) << "Prepare: selecting printer preset " << preset_name << " (previous: " << old_preset_name
+                                        << "), selected now: " << now_selected;
+                return selected && now_selected == preset_name;
+            };
+
+            auto select_filament_preset = [&](const std::string& filament_name) -> bool {
+                PresetBundle* bundle = wxGetApp().preset_bundle;
+                const Preset* preset = find_visible_preset(bundle->filaments, filament_name);
+                if (preset == nullptr || bundle->filament_presets.empty()) {
+                    BOOST_LOG_TRIVIAL(info) << "Prepare: filament preset not installed: " << filament_name;
+                    return false;
+                }
+                const std::string preset_name = preset->name;
+                if (bundle->filament_presets[0] == preset_name) {
+                    BOOST_LOG_TRIVIAL(info) << "Prepare: filament preset already selected: " << preset_name;
+                    return true;
+                }
+                bundle->set_filament_preset(0, preset_name);
+                wxGetApp().plater()->update_project_dirty_from_presets();
+                wxGetApp().get_tab(Preset::TYPE_FILAMENT)->select_preset(preset_name);
+                bundle->export_selections(*wxGetApp().app_config);
+                update_dynamic_filament_list();
+                p->plater->on_filament_change(0);
+                if (!p->combos_filament.empty())
+                    p->combos_filament.front()->update();
+                p->plater->on_config_change(wxGetApp().preset_bundle->full_config());
+                if (wxGetApp().app_config->get("auto_calculate_flush") == "all")
+                    auto_calc_flushing_volumes(0);
+                BOOST_LOG_TRIVIAL(info) << "Prepare: selecting filament preset " << preset_name
+                                        << ", selected now: " << bundle->filament_presets[0];
+                return bundle->filament_presets[0] == preset_name;
+            };
+
+            const bool        filament_needed = _nm->states->filamentPresent && !case_insensitive_compare(_nm->attr->material, "custom");
+            const std::string filament_name   = wxGetApp().preset_bundle->get_preset_name_by_material_label(_nm->attr->material,
+                                                                                                           model_suffix);
+            BOOST_LOG_TRIVIAL(info) << "Prepare: device " << _nm->name << " model " << _nm->attr->device_model << " nozzle "
+                                    << _nm->attr->nozzle << " material " << _nm->attr->material << " -> printer preset " << printer
+                                    << ", filament preset " << (filament_needed ? filament_name : std::string("(not needed)"));
+
+            for (int i = 0; i < 2; ++i) {
+                is_printer_found = select_printer_preset();
+                if (!is_printer_found)
+                    hide_preset_details = false;
+
+                if (!filament_needed) {
                     is_filament_found   = true;
                     hide_preset_details = false;
                 } else {
-                    const auto& filaments                    = p->combos_filament.front()->GetValues();
-                    std::string current_filament_preset_name = wxGetApp().preset_bundle->get_preset_name_by_material_label(
-                        _nm->attr->material, model_suffix);
-                    if (auto it = std::find_if(filaments.begin(), filaments.end(),
-                                               [&](const auto& f) {
-                                                   std::string preset_name =
-                                                       wxGetApp().preset_bundle->get_preset_name_by_alias(Preset::TYPE_FILAMENT,
-                                                                                                          Preset::remove_suffix_modified(
-                                                                                                              f.ToUTF8().data()));
-
-                                                   return case_insensitive_compare(preset_name, current_filament_preset_name);
-                                               });
-                        it != filaments.end()) {
-                        p->combos_filament.front()->SelectAndNotify(std::distance(filaments.begin(), it));
-                        is_filament_found = true;
-                    } else {
-                        is_filament_found   = false;
+                    // Only look for the filament once the device's printer is selected: the filament
+                    // presets are compatible with one printer model each (@X4, @Z3S, ...).
+                    is_filament_found = is_printer_found && select_filament_preset(filament_name);
+                    if (!is_filament_found)
                         hide_preset_details = false;
-                    }
                 }
 
                 if (is_printer_found && is_filament_found) {
                     break;
-                } else {
+                } else if (i == 0) {
                     GUI_App::elements_from_pages_t new_elements;
-                    if (!is_printer_found) {
+                    if (!is_printer_found)
                         new_elements.printers.push_back(std::make_pair(printer_for_config_wizard, nozzle_size));
-
-                        std::string current_filament_preset_name =
-                            wxGetApp().preset_bundle->get_preset_name_by_material_label(_nm->attr->material, model_suffix);
-                        new_elements.filaments.push_back(current_filament_preset_name);
-                    } else if (!is_filament_found) {
-                        std::string current_filament_preset_name =
-                            wxGetApp().preset_bundle->get_preset_name_by_material_label(_nm->attr->material, model_suffix);
-                        new_elements.filaments.push_back(current_filament_preset_name);
-                    }
+                    if (filament_needed && !is_filament_found)
+                        new_elements.filaments.push_back(filament_name);
+                    BOOST_LOG_TRIVIAL(info) << "Prepare: installing missing presets via easy load preset (printer "
+                                            << (is_printer_found ? std::string("ok") : printer_for_config_wizard + " " + nozzle_size)
+                                            << ", filament " << (is_filament_found ? std::string("ok") : filament_name) << ")";
                     wxGetApp().run_wizard_batch(new_elements);
+                } else {
+                    if (!is_printer_found)
+                        BOOST_LOG_TRIVIAL(warning) << "Prepare: printer preset still missing after easy load preset: " << printer;
+                    if (!is_filament_found)
+                        BOOST_LOG_TRIVIAL(warning) << "Prepare: filament preset still missing after easy load preset: " << filament_name;
                 }
             }
 
