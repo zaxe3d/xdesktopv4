@@ -4,11 +4,11 @@ The **XDesktop beta** workflow (.github/workflows/xdesktop_beta.yml) builds the 
 
 | Job | Runner | Artifact |
 |---|---|---|
-| Windows x64 installer | windows-2022 | XDesktop-<version>-Windows-x64.exe (NSIS, build_win.bat --installer) |
+| Windows x64 installer | windows-latest (VS 2026, clang-cl, as upstream CI) | XDesktop-<version>-Windows-x64.exe (NSIS, build_win.bat --installer) |
 | macOS arm64 + x86_64 app, then universal DMG | macos-15 | XDesktop-<version>-macOS-universal.dmg (one package for both architectures) |
 | Linux x86_64 AppImage | ubuntu-22.04 | XDesktop-<version>-Linux-x86_64.AppImage (also for Pardus 23 / Debian 12) |
 
-<version> is SoftFever_VERSION from version.inc. Every package contains the camera player built by scripts/build_ffplay_windows.sh (MSYS2 UCRT64), build_ffplay_macos.sh (universal) or build_ffplay_linux.sh. Dependencies and ffplay are cached (Actions cache, keyed on deps/** and the ffplay scripts). Nothing is signed, notarised or published; the packages are kept as workflow artifacts for 14 days.
+<version> is SoftFever_VERSION from version.inc. Every package contains the camera player built by scripts/build_ffplay_windows.sh (MSYS2 UCRT64), build_ffplay_macos.sh (universal) or build_ffplay_linux.sh. Dependencies and ffplay are cached (Actions cache, keyed on deps/** and the ffplay scripts). The slicer is configured with -DSLIC3R_WARNINGS=OFF on all three platforms, as in the local Zaxe builds: with warnings on, clang turns every warning in our code into an error (-Werror). Nothing is signed, notarised or published; the packages are kept as workflow artifacts for 14 days.
 
 ## Running it
 1. Get the branch into your own clone and push it to a ci/ branch (the push starts the build):

@@ -84,7 +84,10 @@ jobs:
   windows-x64:
     name: Windows x64 installer
     needs: prepare
-    runs-on: windows-2022
+    # The image upstream's Windows CI uses (windows-latest: Visual Studio 2026,
+    # clang-cl 22). On windows-2022 (VS 2022, clang-cl 19) the deps fail:
+    # OCCT 8 does not link (undefined std::variant storage destructors).
+    runs-on: windows-latest
     timeout-minutes: 360
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -155,7 +158,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: deps/build/OrcaSlicer_dep
-          key: xdesktop-deps-windows-2022-x64-clang-${{ hashFiles('deps/**') }}
+          key: xdesktop-deps-windows-latest-x64-clang-${{ hashFiles('deps/**') }}
 
       - name: Build dependencies
         if: steps.deps-cache.outputs.cache-hit != 'true'
@@ -207,8 +210,12 @@ jobs:
           path: ${{ runner.temp }}/nsis
           key: nsis-${{ env.NSIS_VERSION }}
 
+      # Warnings off, as in the local Zaxe builds: with SLIC3R_WARNINGS on,
+      # clang-cl turns every warning into an error (-Werror).
       - name: Build XDesktop and the installer
         shell: pwsh
+        env:
+          ORCA_SLICER_CMAKE_ARGS: -DSLIC3R_WARNINGS=OFF
         run: |
           $deps = "$($env:GITHUB_WORKSPACE.Replace('\', '/'))/deps/build"
           .\build_win.bat --installer -l -x --arch x64 --build-dir build --deps-dir $deps
@@ -360,7 +367,9 @@ jobs:
         shell: bash
         run: |
           brew install libtool gettext
-          ./build_release_macos.sh -s -x -j 3 -a "$MAC_ARCH"
+          # Warnings off, as in the local Zaxe builds: with SLIC3R_WARNINGS on,
+          # clang turns every warning into an error (-Werror).
+          ./build_release_macos.sh -s -x -j 3 -a "$MAC_ARCH" -- -DSLIC3R_WARNINGS=OFF
 
       - name: Check the app bundle
         shell: bash
@@ -566,8 +575,10 @@ jobs:
       - name: Build XDesktop and the AppImage
         shell: bash
         run: |
+          # Warnings off, as in the local Zaxe builds: with SLIC3R_WARNINGS on,
+          # clang turns every warning into an error (-Werror).
           # shellcheck disable=SC2086
-          ./build_linux.sh -sir $LINUX_COMPILER_FLAGS
+          ./build_linux.sh -sir $LINUX_COMPILER_FLAGS -- -DSLIC3R_WARNINGS=OFF
 
       - name: Collect the AppImage
         shell: bash
