@@ -1,0 +1,590 @@
+# XDesktop beta packages, built from the pushed commit:
+#   - Windows x64 NSIS installer (build_win.bat --installer)
+#   - macOS universal DMG (arm64 and x86_64 app bundles combined with
+#     build_release_macos.sh -u)
+#   - Linux x86_64 AppImage built on Ubuntu 22.04, so its glibc is old enough
+#     for Debian 12 and Pardus 23 too
+# Every package carries the Zaxe camera player (ffplay) built by
+# scripts/build_ffplay_<platform>.sh.
+#
+# Nothing is signed, notarised or published: the packages are workflow
+# artifacts only. The version comes from version.inc (SoftFever_VERSION); a
+# pre-release version such as 4.4.0-beta1 makes the app use the XDesktopv4Beta
+# config folder.
+#
+# Starts on a push to a ci/** branch. "Run workflow" in the Actions tab works
+# once this file is on the repository's default branch (a GitHub rule for
+# workflow_dispatch).
+#
+# The dependency trees and the ffplay binaries are kept in the Actions cache,
+# keyed on the files they are built from, so only the first run (or a run
+# after deps/ or an ffplay script changes) builds them.
+
+name: XDesktop beta
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'ci/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xdesktop-beta-${{ github.ref }}
+  # A cancelled run loses a dependency build that has not reached the cache
+  # yet, so a newer push waits for the running build instead.
+  cancel-in-progress: false
+
+env:
+  CI_CMAKE_VERSION: '~4.3.0'
+  ARTIFACT_RETENTION_DAYS: 14
+
+jobs:
+  prepare:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: /version.inc
+          sparse-checkout-cone-mode: false
+
+      - name: Read the version from version.inc
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^set(SoftFever_VERSION "\(.*\)")$/\1/p' version.inc)
+          if [ -z "$version" ]; then
+            echo "::error::SoftFever_VERSION not found in version.inc"
+            exit 1
+          fi
+          # Same rule as version.inc: a version with "-" is a pre-release.
+          case "$version" in
+            *-*) config_dir=XDesktopv4Beta ;;
+            *)   config_dir=XDesktopv4
+                 echo "::warning::$version is a release version: this build uses the release config folder XDesktopv4." ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          {
+            echo "### XDesktop $version"
+            echo "- Config folder: $config_dir"
+            echo "- Commit: $GITHUB_SHA ($GITHUB_REF_NAME)"
+            echo "- Artifacts: XDesktop-$version-Windows-x64.exe, XDesktop-$version-macOS-universal.dmg, XDesktop-$version-Linux-x86_64.AppImage"
+            echo "- Unsigned: Windows SmartScreen and macOS Gatekeeper will warn on first start."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  # Windows x64
+  # ---------------------------------------------------------------------------
+  windows-x64:
+    name: Windows x64 installer
+    needs: prepare
+    runs-on: windows-2022
+    timeout-minutes: 360
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      NSIS_VERSION: '3.13'
+      NSIS_SHA256: BA63DFFC4410EE89193E1CB5A41989991BD77C61068DA17E3156D136B7B0B3D8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          lfs: 'false'
+
+      - name: Install CMake and Ninja
+        uses: lukka/get-cmake@latest
+        with:
+          cmakeVersion: ${{ env.CI_CMAKE_VERSION }}
+          useLocalCache: true
+          useCloudCache: true
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v3
+
+      # Camera player: cmake/modules/XDesktopFfplay.cmake takes
+      # package/bin/win64/ffplay.exe and fails the configure without it.
+      - name: Restore ffplay.exe
+        id: ffplay-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: package/bin/win64/ffplay.exe
+          key: xdesktop-ffplay-windows-x64-${{ hashFiles('scripts/build_ffplay_windows.sh') }}
+
+      - name: Set up MSYS2 UCRT64
+        if: steps.ffplay-cache.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            base-devel
+            curl
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-nasm
+
+      - name: Build ffplay.exe
+        if: steps.ffplay-cache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: ./scripts/build_ffplay_windows.sh -j "$(nproc)"
+
+      - name: Save ffplay.exe
+        if: steps.ffplay-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: package/bin/win64/ffplay.exe
+          key: ${{ steps.ffplay-cache.outputs.cache-primary-key }}
+
+      - name: Check ffplay.exe
+        shell: pwsh
+        run: |
+          $ffplay = 'package/bin/win64/ffplay.exe'
+          if (-not (Test-Path $ffplay)) { throw "$ffplay is missing" }
+          Get-Item $ffplay | Format-List FullName, Length
+
+      # Dependencies: clang-cl and Ninja, as upstream's Windows CI. Only the
+      # install tree is cached; the save comes right after the build, so a
+      # failing slicer build further down keeps it.
+      - name: Restore dependencies
+        id: deps-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: deps/build/OrcaSlicer_dep
+          key: xdesktop-deps-windows-2022-x64-clang-${{ hashFiles('deps/**') }}
+
+      - name: Build dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          choco install strawberryperl --no-progress
+          $deps = "$($env:GITHUB_WORKSPACE.Replace('\', '/'))/deps/build"
+          .\build_win.bat -d -l -x --arch x64 --deps-dir $deps
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: deps/build/OrcaSlicer_dep
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
+
+      # NSIS for cpack, as in upstream's build_orca.yml: a pinned portable copy
+      # kept in the Actions cache and put first on PATH.
+      - name: Restore NSIS
+        id: nsis-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/nsis
+          key: nsis-${{ env.NSIS_VERSION }}
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          $nsisDir = Join-Path $env:RUNNER_TEMP 'nsis'
+          $makensis = Join-Path $nsisDir 'makensis.exe'
+          if (-not (Test-Path $makensis)) {
+            $zip = Join-Path $env:RUNNER_TEMP "nsis-$env:NSIS_VERSION.zip"
+            curl.exe -fsSL --retry 5 --retry-all-errors --retry-delay 15 -o $zip "https://downloads.sourceforge.net/project/nsis/NSIS%203/$env:NSIS_VERSION/nsis-$env:NSIS_VERSION.zip"
+            if ($LASTEXITCODE -ne 0) { throw "NSIS $env:NSIS_VERSION download failed." }
+            if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:NSIS_SHA256) {
+              throw "NSIS $env:NSIS_VERSION archive does not match its pinned SHA256."
+            }
+            Expand-Archive $zip $env:RUNNER_TEMP
+            Move-Item (Join-Path $env:RUNNER_TEMP "nsis-$env:NSIS_VERSION") $nsisDir
+          }
+          & $makensis /VERSION
+          $nsisDir | Out-File -Append -FilePath $env:GITHUB_PATH -Encoding utf8
+
+      - name: Save NSIS
+        if: steps.nsis-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/nsis
+          key: nsis-${{ env.NSIS_VERSION }}
+
+      - name: Build XDesktop and the installer
+        shell: pwsh
+        run: |
+          $deps = "$($env:GITHUB_WORKSPACE.Replace('\', '/'))/deps/build"
+          .\build_win.bat --installer -l -x --arch x64 --build-dir build --deps-dir $deps
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Collect the installer
+        shell: pwsh
+        run: |
+          if (-not (Get-ChildItem build -Recurse -Filter ffplay.exe)) { throw "ffplay.exe is not in the build tree" }
+          $installer = Get-ChildItem build -Filter 'XDesktop_Windows_Installer_*.exe' |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $installer) { throw "No XDesktop_Windows_Installer_*.exe in build" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item $installer.FullName "dist/XDesktop-$env:VERSION-Windows-x64.exe"
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Upload the installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: XDesktop-${{ env.VERSION }}-Windows-x64.exe
+          path: dist/XDesktop-${{ env.VERSION }}-Windows-x64.exe
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+          compression-level: 0
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # macOS: ffplay once, one app bundle per architecture in parallel, then the
+  # universal app and its DMG (the same split as upstream's build_all.yml).
+  # ---------------------------------------------------------------------------
+  macos-ffplay:
+    name: macOS ffplay
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          lfs: 'false'
+
+      - name: Restore ffplay
+        id: ffplay-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            package/bin/ffplay_arm64
+            package/bin/ffplay_x86_64
+            package/bin/ffplay_universal
+          key: xdesktop-ffplay-macos-${{ hashFiles('scripts/build_ffplay_macos.sh') }}
+
+      - name: Build ffplay (arm64, x86_64, universal)
+        if: steps.ffplay-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          brew install nasm pkgconf
+          ./scripts/build_ffplay_macos.sh -j "$(sysctl -n hw.ncpu)"
+
+      - name: Save ffplay
+        if: steps.ffplay-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            package/bin/ffplay_arm64
+            package/bin/ffplay_x86_64
+            package/bin/ffplay_universal
+          key: ${{ steps.ffplay-cache.outputs.cache-primary-key }}
+
+      - name: Upload ffplay for the app builds
+        uses: actions/upload-artifact@v7
+        with:
+          name: xdesktop-ffplay-macos
+          path: package/bin/ffplay_*
+          retention-days: 1
+          if-no-files-found: error
+
+  macos-arch:
+    name: macOS ${{ matrix.arch }} app
+    needs: [prepare, macos-ffplay]
+    runs-on: macos-15
+    timeout-minutes: 360
+    strategy:
+      # Let the other architecture finish, so its dependency cache is saved.
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    env:
+      MAC_ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          lfs: 'false'
+
+      - name: Install CMake and Ninja
+        uses: lukka/get-cmake@latest
+        with:
+          cmakeVersion: ${{ env.CI_CMAKE_VERSION }}
+          useLocalCache: true
+          useCloudCache: true
+
+      # build_release_macos.sh copies ffplay_<arch> into the app bundle.
+      - name: Download ffplay
+        uses: actions/download-artifact@v8
+        with:
+          name: xdesktop-ffplay-macos
+          path: package/bin
+
+      - name: Free disk space
+        shell: bash
+        run: |
+          df -hI /
+          # Deleting the unused Xcodes takes minutes, so only do it when the
+          # build might not fit (from upstream's build_orca.yml).
+          avail_gib=$(df -g / | awk 'NR == 2 { print $4 }')
+          if [ "$avail_gib" -ge 15 ]; then
+            echo "$avail_gib GiB free, enough for the build"
+            exit 0
+          fi
+          xcode=$(basename "$(cd "$(xcode-select -p)/../.." && pwd -P)")
+          sudo find /Applications -maxdepth 1 -type d -name "Xcode_*.app" ! -name "$xcode" -exec rm -rf {} +
+          sudo rm -rf ~/Library/Developer/CoreSimulator/Caches/*
+          df -hI /
+
+      # The key names the deployment target, build_release_macos.sh's default
+      # (12.0, the same as scripts/build_ffplay_macos.sh).
+      - name: Restore dependencies
+        id: deps-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: deps/build_${{ matrix.arch }}/XDesktop_dep_${{ matrix.arch }}
+          key: xdesktop-deps-macos-15-${{ matrix.arch }}-macos12.0-${{ hashFiles('deps/**') }}
+
+      - name: Build dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          brew install automake texinfo libtool pkgconf yasm nasm
+          ./build_release_macos.sh -dx -j 3 -a "$MAC_ARCH"
+          # Keep only the install tree; the build trees are not needed again.
+          (cd "deps/build_$MAC_ARCH" && find . -mindepth 1 -maxdepth 1 ! -name "XDesktop_dep_$MAC_ARCH" -exec rm -rf {} +)
+
+      - name: Save dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: deps/build_${{ matrix.arch }}/XDesktop_dep_${{ matrix.arch }}
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
+
+      - name: Build XDesktop.app
+        shell: bash
+        run: |
+          brew install libtool gettext
+          ./build_release_macos.sh -s -x -j 3 -a "$MAC_ARCH"
+
+      - name: Check the app bundle
+        shell: bash
+        run: |
+          app="build_$MAC_ARCH/XDesktop/XDesktop.app"
+          test -x "$app/Contents/MacOS/XDesktop"
+          test -x "$app/Contents/MacOS/ffplay"
+          lipo -archs "$app/Contents/MacOS/XDesktop"
+          lipo -archs "$app/Contents/MacOS/ffplay"
+
+      # tar keeps the symlinks and permissions that upload-artifact drops.
+      - name: Pack the app bundle
+        shell: bash
+        run: tar -czf "xdesktop-macos-bundle-$MAC_ARCH.tar.gz" -C "build_$MAC_ARCH" XDesktop
+
+      - name: Upload the app bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: xdesktop-macos-bundle-${{ matrix.arch }}
+          path: xdesktop-macos-bundle-${{ matrix.arch }}.tar.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  macos-universal:
+    name: macOS universal DMG
+    needs: [prepare, macos-ffplay, macos-arch]
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          lfs: 'false'
+
+      # build_release_macos.sh reads the CMake version even for -u.
+      - name: Install CMake
+        uses: lukka/get-cmake@latest
+        with:
+          cmakeVersion: ${{ env.CI_CMAKE_VERSION }}
+          useLocalCache: true
+          useCloudCache: true
+
+      # -u installs ffplay_universal into the universal app.
+      - name: Download ffplay
+        uses: actions/download-artifact@v8
+        with:
+          name: xdesktop-ffplay-macos
+          path: package/bin
+
+      - name: Download the app bundles
+        uses: actions/download-artifact@v8
+        with:
+          pattern: xdesktop-macos-bundle-*
+          path: mac_bundles
+
+      - name: Extract the app bundles
+        shell: bash
+        run: |
+          for arch in arm64 x86_64; do
+            mkdir -p "build_$arch"
+            tar -xzf "mac_bundles/xdesktop-macos-bundle-$arch/xdesktop-macos-bundle-$arch.tar.gz" -C "build_$arch"
+          done
+
+      - name: Build the universal app
+        shell: bash
+        run: ./build_release_macos.sh -u -a universal
+
+      - name: Check the universal app
+        shell: bash
+        run: |
+          app=build_universal/XDesktop/XDesktop.app
+          for bin in "$app/Contents/MacOS/XDesktop" "$app/Contents/MacOS/ffplay"; do
+            archs=$(lipo -archs "$bin")
+            echo "$bin: $archs"
+            case " $archs " in *" arm64 "*) ;; *) echo "::error::$bin has no arm64 slice"; exit 1 ;; esac
+            case " $archs " in *" x86_64 "*) ;; *) echo "::error::$bin has no x86_64 slice"; exit 1 ;; esac
+          done
+
+      - name: Create the DMG
+        shell: bash
+        run: |
+          source scripts/retry.sh
+          source scripts/create_dmg.sh
+          dmg_dir=build_universal/XDesktop_dmg
+          rm -rf "$dmg_dir"
+          mkdir -p "$dmg_dir" dist
+          cp -R build_universal/XDesktop/XDesktop.app "$dmg_dir/"
+          ln -s /Applications "$dmg_dir/Applications"
+          create_dmg "XDesktop" "$dmg_dir" "dist/XDesktop-$VERSION-macOS-universal.dmg"
+          ls -l dist
+
+      - name: Upload the DMG
+        uses: actions/upload-artifact@v7
+        with:
+          name: XDesktop-${{ env.VERSION }}-macOS-universal.dmg
+          path: dist/XDesktop-${{ env.VERSION }}-macOS-universal.dmg
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+          compression-level: 0
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Linux x86_64 AppImage (also for Pardus)
+  # ---------------------------------------------------------------------------
+  linux-appimage:
+    name: Linux x86_64 AppImage
+    needs: prepare
+    # Ubuntu 22.04 (glibc 2.35): the AppImage and ffplay also run on
+    # Debian 12 and Pardus 23 (glibc 2.36).
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      # build_linux.sh -l -L: clang and ld.lld, as upstream's Linux CI. Clear
+      # it to build with GCC; the dependency cache key follows it.
+      LINUX_COMPILER_FLAGS: -lL
+      # appimagetool runs without FUSE.
+      APPIMAGE_EXTRACT_AND_RUN: 1
+    steps:
+      - name: Free disk space
+        shell: bash
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          lfs: 'false'
+
+      - name: Install CMake and Ninja
+        uses: lukka/get-cmake@latest
+        with:
+          cmakeVersion: ${{ env.CI_CMAKE_VERSION }}
+          useLocalCache: true
+          useCloudCache: true
+
+      # build_linux.sh -u: the distribution packages (scripts/linux.d/debian).
+      - name: Install build packages
+        uses: ./.github/actions/apt-install-deps
+
+      # Camera player: build_linux_image.sh copies
+      # package/bin/ffplay_linux_x86_64 into the AppImage.
+      - name: Restore ffplay
+        id: ffplay-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: package/bin/ffplay_linux_x86_64
+          key: xdesktop-ffplay-linux-ubuntu-22.04-${{ hashFiles('scripts/build_ffplay_linux.sh') }}
+
+      - name: Build ffplay
+        if: steps.ffplay-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          # Packages from scripts/build_ffplay_linux.sh -h.
+          sudo apt-get install -y build-essential nasm pkg-config curl file \
+              libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+              libxfixes-dev libxss-dev \
+              libwayland-dev libxkbcommon-dev libegl-dev libgl-dev libgles-dev \
+              libasound2-dev libpulse-dev
+          ./scripts/build_ffplay_linux.sh -j "$(nproc)"
+
+      - name: Save ffplay
+        if: steps.ffplay-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: package/bin/ffplay_linux_x86_64
+          key: ${{ steps.ffplay-cache.outputs.cache-primary-key }}
+
+      - name: Restore dependencies
+        id: deps-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: deps/build/OrcaSlicer_dep
+          key: xdesktop-deps-ubuntu-22.04${{ env.LINUX_COMPILER_FLAGS }}-${{ hashFiles('deps/**') }}
+
+      - name: Build dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          # Unquoted on purpose: the flags may be empty (GCC).
+          # shellcheck disable=SC2086
+          ./build_linux.sh -dr $LINUX_COMPILER_FLAGS
+
+      - name: Save dependencies
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: deps/build/OrcaSlicer_dep
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
+
+      # The runner's disk is small; the slicer build only needs the install tree.
+      - name: Drop the dependency build trees
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          find deps/build -mindepth 1 -maxdepth 1 ! -name OrcaSlicer_dep -exec rm -rf {} +
+          df -h /
+
+      - name: Build XDesktop and the AppImage
+        shell: bash
+        run: |
+          # shellcheck disable=SC2086
+          ./build_linux.sh -sir $LINUX_COMPILER_FLAGS
+
+      - name: Collect the AppImage
+        shell: bash
+        run: |
+          test -x build/package/bin/ffplay
+          appimage="build/XDesktop_Linux_V$VERSION.AppImage"
+          test -f "$appimage"
+          mkdir -p dist
+          cp "$appimage" "dist/XDesktop-$VERSION-Linux-x86_64.AppImage"
+          chmod +x "dist/XDesktop-$VERSION-Linux-x86_64.AppImage"
+          ls -l dist
+
+      - name: Upload the AppImage
+        uses: actions/upload-artifact@v7
+        with:
+          name: XDesktop-${{ env.VERSION }}-Linux-x86_64.AppImage
+          path: dist/XDesktop-${{ env.VERSION }}-Linux-x86_64.AppImage
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+          compression-level: 0
+          if-no-files-found: error
