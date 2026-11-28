@@ -31,4 +31,4 @@ The **XDesktop beta** workflow (.github/workflows/xdesktop_beta.yml) builds the 
 - Linux / Pardus: no signing; the AppImage needs FUSE 2 (libfuse2) or --appimage-extract-and-run.
 
 ## Config folder
-A pre-release version (4.4.0-beta1) uses the **XDesktopv4Beta** config folder, so the beta never touches the settings of an installed XDesktop release (XDesktopv4). The run summary shows the version and folder; a release version prints a warning.
+A pre-release version (4.5.0-Beta) uses the **XDesktopv4Beta** config folder, so the beta never touches the settings of an installed XDesktop release (XDesktopv4). The run summary shows the version and folder; a release version prints a warning.
