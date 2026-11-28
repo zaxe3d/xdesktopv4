@@ -953,7 +953,7 @@ std::string ZaxeDevice::get_cover_file_name() const
 {
     auto model_str = boost::to_lower_copy(nm->attr->device_model);
     boost::replace_all(model_str, "plus", "+");
-    if (!capabilities.hasPrinterCover() || model_str == "z3s" || model_str == "z3+")
+    if (!capabilities.hasPrinterCover() || model_str == "z3s" || model_str == "z3+" || model_str == "zmaxduex")
         model_str = "z3";
 
     // A model may be recognised before its card image ships (resources/images/zaxe_printer_<model>.png):
