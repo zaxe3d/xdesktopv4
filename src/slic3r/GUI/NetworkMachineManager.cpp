@@ -347,6 +347,11 @@ void NetworkMachineManager::onMachineOpen(MachineEvent& event)
     auto zd = new ZaxeDevice(machine, scrolled_area);
     zd->onPrintButtonStateChanged(print_enable, archive);
     device_map[event.nm->ip] = zd;
+    if (!selected_ip.empty() && machine->ip == selected_ip) {
+        // The selected printer reconnected: keep it selected.
+        selected_machine = machine;
+        zd->setSelected(true);
+    }
     applyFilters();
     warning_sizer->Show(device_map.empty());
     scrolled_area->GetSizer()->Add(zd, 0, wxEXPAND | wxALL, FromDIP(5));
@@ -501,6 +506,24 @@ ZaxeDevice* NetworkMachineManager::findCard(const NetworkMachine* machine) const
         }
     }
     return nullptr;
+}
+
+std::shared_ptr<NetworkMachine> NetworkMachineManager::selectedMachine()
+{
+    if (selected_ip.empty()) {
+        return nullptr;
+    }
+    auto it = device_map.find(selected_ip);
+    if (it == device_map.end() || !it->second) {
+        return nullptr;
+    }
+    // After a reconnect the card at this ip shows a newer connection to the same printer.
+    std::shared_ptr<NetworkMachine> machine = it->second->machine();
+    if (selected_machine.lock() != machine) {
+        selected_machine = machine;
+        it->second->setSelected(true);
+    }
+    return machine;
 }
 
 std::shared_ptr<NetworkMachine> NetworkMachineManager::findMachine(const NetworkMachine* machine) const
@@ -676,17 +699,21 @@ bool NetworkMachineManager::print(NetworkMachine* machine, PrintMode mode)
     };
 
     // The caller (Plater) keeps a raw pointer to the selected machine, which may have been
-    // destroyed since. Only use it if it is still the machine selected here; the local
-    // shared_ptr keeps it alive for the rest of this function.
-    std::shared_ptr<NetworkMachine> selected = selected_machine.lock();
-    if (selected.get() != machine) {
-        machine = nullptr;
-    }
-
-    if (!machine) {
+    // destroyed since (e.g. the printer reconnected). It is never dereferenced, only used to tell
+    // whether a printer was selected. The selection is kept here by ip, as before, and resolved
+    // to the card shown for that ip; the local shared_ptr keeps the machine alive for the rest
+    // of this function.
+    if (!machine || selected_ip.empty()) {
         create_error_notification(_u8L("There is no selected printer, go to zaxe machine carousel and select a printer first"));
         return false;
     }
+
+    std::shared_ptr<NetworkMachine> selected = selectedMachine();
+    if (!selected) {
+        create_error_notification(_u8L("Selected printer cannot be found in network, please select a printer from Zaxe Machine Carousel"));
+        return false;
+    }
+    machine = selected.get();
 
     if (machine->isBusy()) {
         if (machine->states->uploading_zaxe_file) {
@@ -742,8 +769,10 @@ void NetworkMachineManager::setSelected(NetworkMachine* machine)
     ZaxeDevice* selected_card = findCard(machine);
     if (selected_card) {
         selected_machine = selected_card->machine();
+        selected_ip      = selected_card->machine()->ip;
     } else {
         selected_machine.reset();
+        selected_ip.clear();
     }
 
     for (auto& dev : device_map) {

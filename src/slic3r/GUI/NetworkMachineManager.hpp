@@ -66,6 +66,8 @@ private:
     void restartBroadcastReceiver();
     void connectCustomIPs();
     ZaxeDevice* findCard(const NetworkMachine* machine) const;
+    // The machine on the card at selected_ip, or nullptr; follows a reconnect of that printer.
+    std::shared_ptr<NetworkMachine> selectedMachine();
 
     void checkVersions();
     bool prepare_archive(PrintMode mode);
@@ -88,6 +90,7 @@ private:
 
     std::unordered_map<std::string, ZaxeDevice*> device_map;
     std::weak_ptr<NetworkMachine>                selected_machine; // set by setSelected(), checked by print().
+    std::string                                  selected_ip;      // the selection is kept by ip, so it survives a reconnect.
 
     ZaxeDevice* dragging_zaxe_device{nullptr};
 
