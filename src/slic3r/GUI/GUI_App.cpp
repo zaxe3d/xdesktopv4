@@ -597,7 +597,7 @@ private:
 #ifdef __linux__
 static void migrate_flatpak_legacy_datadir(const boost::filesystem::path &data_dir_path)
 {
-    if(!boost::filesystem::exists("/.flatpak-info"))
+    if (!is_running_in_flatpak())
         return; // Not running as a Flatpak, nothing to migrate.
     
     namespace fs = boost::filesystem;
@@ -2432,6 +2432,10 @@ void GUI_App::init_networking_callbacks()
                     if (is_closing()) {
                         return;
                     }
+                    // Orca: ends the connect a selection started; with the selection logs this shows
+                    // whether a later selection landed while that connect was in flight.
+                    BOOST_LOG_TRIVIAL(info) << "local connect result: dev_id=" << dev_id << ", state=" << state
+                                            << ", msg=" << msg;
                     /* request_pushing */
                     MachineObject* obj = m_device_manager->get_my_machine(dev_id);
                     wxCommandEvent event(EVT_CONNECT_LAN_MODE_PRINT);
@@ -2456,8 +2460,14 @@ void GUI_App::init_networking_callbacks()
                                     obj->set_access_code("");
                                     text = wxString::Format(_L("Incorrect password"));
                                     wxGetApp().show_dialog(text);
+                                } else if (msg == "-1") {
+                                    text = wxString::Format(_L("Connect %s failed! [SN:%s, code=%s]"), from_u8(obj->get_dev_name()), obj->get_dev_id(), msg);
+                                    text += L"\n\u2022 " + _L("Check that the printer is on the same network as this computer and that its IP address is correct.");
+                                    text += L"\n\u2022 " + _L("If the connection still fails, try a different network plug-in version in Preferences.");
+                                    text += L"\n\u2022 " + _L("A missing or damaged TLS/CA certificate in 'printer.cer' can also cause this error.");
+                                    wxGetApp().show_dialog(text);
                                 } else {
-                                text = wxString::Format(_L("Connect %s failed! [SN:%s, code=%s]"), from_u8(obj->get_dev_name()), obj->get_dev_id(), msg);
+                                    text = wxString::Format(_L("Connect %s failed! [SN:%s, code=%s]"), from_u8(obj->get_dev_name()), obj->get_dev_id(), msg);
                                     wxGetApp().show_dialog(text);
                                 }
                                 event.SetInt(-1);
@@ -4317,7 +4327,11 @@ void GUI_App::set_live_printer_agent(std::shared_ptr<IPrinterAgent> agent)
     // a standalone helper. Pass nullptr to clear the selection.
     if (DeviceManager* dev = getDeviceManager())
     {
+        // why: the swap tears the connection down, it is not the user leaving that printer, so it
+        // stays remembered under the outgoing agent and reconnects when that agent is live again
+        const std::string last_machine = dev->get_user_last_machine();
         dev->set_selected_machine(""); // why: empty id disconnects and deselects the current machine
+        dev->record_user_last_machine(last_machine);
         m_agent->set_user_selected_machine("");
         // note: belt-and-suspenders (precedent: DeviceManagerRefresher::on_timer)
         dev->OnSelectedMachineLost(); // why: clear stale sidebar sync-status / AMS
@@ -4439,14 +4453,17 @@ void GUI_App::switch_printer_agent_if_pending()
 
 void GUI_App::select_machine(const std::string& agent_id)
 {
-    // Skip for BBL agent for now - uses its own device discovery/selection
-    // Orca todo: revisit in future if we want to support auto-switching for BBL printers
-    if (agent_id == BBL_PRINTER_AGENT_ID) {
+    if (!m_device_manager || !preset_bundle) {
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": no device manager or preset bundle";
         return;
     }
 
-    if (!m_device_manager || !preset_bundle) {
-        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": no device manager or preset bundle";
+    // Orca: Bambu printers are not tied to the preset's print_host. Reconnect the one the user last
+    // selected, as BambuStudio does at startup: a saved LAN printer now, a cloud printer once the
+    // account's machine list arrives. Directly, not through the Device tab's selection flow, which
+    // would also queue a nozzle sync for the next visit to Prepare.
+    if (agent_id == BBL_PRINTER_AGENT_ID) {
+        m_device_manager->restore_last_machine();
         return;
     }
 
@@ -4499,8 +4516,10 @@ void GUI_App::select_machine(const std::string& agent_id)
         }
     }
 
-    // If machine doesn't exist, create it first
-    if (!existing) {
+    // If machine doesn't exist, create it first. The Orca agent never connects, so an entry saved
+    // under it holds no binding; re-insert it for the active agent, whose machine list can't see
+    // it otherwise. Entries bound by any other agent stay with that agent.
+    if (!existing || (existing->printer_agent_id == ORCA_PRINTER_AGENT_ID && agent_id != ORCA_PRINTER_AGENT_ID)) {
         BBLocalMachine machine;
         machine.dev_id = dev_id;
         // We use dev_id as dev_ip to store the address (host:port)
@@ -4515,7 +4534,7 @@ void GUI_App::select_machine(const std::string& agent_id)
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": failed to create machine dev_id=" << dev_id;
             return;
         }
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": created new machine dev_id=" << dev_id;
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": created or adopted machine dev_id=" << dev_id;
     } else if (agent_id == MOONRAKER_PRINTER_AGENT_ID && existing->printer_agent_id == agent_id &&
                (!existing->has_access_right() || existing->get_access_code() != access_code)) {
         existing->set_access_code(access_code);
@@ -8055,6 +8074,15 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
 
     m_sync_update_thread = Slic3r::create_thread(
         [this, progressFn, cancelFn, finishFn, t = std::weak_ptr<int>(m_user_sync_token)] {
+            // NotificationManager is not thread safe and is destroyed before this thread is joined
+            const auto notify = [this, t](const std::string& text) {
+                CallAfter([this, t, text] {
+                    if (t.expired() || is_closing())
+                        return;
+                    plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,
+                                                                             NotificationManager::NotificationLevel::RegularNotificationLevel, text);
+                });
+            };
             // finishFn tears down the progress dialog (and clears the re-entrancy guard), so it
             // must run on every exit path — otherwise an early bail-out would leak the modal
             // dialog and leave the guard stuck, blocking all later manual syncs.
@@ -8205,16 +8233,14 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                         {
                             for(auto& n : not_found)
                             {
-                                std::string text = format(_L("Bundle %s is no longer available."), n);
-                                wxGetApp().plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::RegularNotificationLevel,text);
+                                notify(format(_L("Bundle %s is no longer available."), n));
                             }
                         }
                         if(!unauthorized.empty())
                         {
                             for(auto& i : unauthorized)
                             {
-                                std::string text = format(_L("Bundle %s access is unauthorized."), i);
-                                wxGetApp().plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::RegularNotificationLevel,text);
+                                notify(format(_L("Bundle %s access is unauthorized."), i));
                                 preset_bundle->bundles.ReadLock();
                                 if(preset_bundle->bundles.m_bundles.find(i) != preset_bundle->bundles.m_bundles.end())
                                 {
@@ -8226,6 +8252,9 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                         
                             // Iterate over the bundles, and update/create
                         for (const auto& bundle_entry : bundles_to_sync) {
+                            // a partial bundles_synced would delete the unvisited bundles below
+                            if (t.expired() || is_closing())
+                                return;
                             bundles_synced.insert(bundle_entry.first);
                             // Sync each bundle individually
                             // if(!preset_bundle->bundles.pauseReads.load()) // if pause is true we will skip updating this frame altogether
@@ -8244,12 +8273,7 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                         }
 
                         if (update_available) {
-                            wxGetApp()
-                                .plater()
-                                ->get_notification_manager()
-                                ->push_notification(NotificationType::CustomNotification,
-                                                    NotificationManager::NotificationLevel::RegularNotificationLevel, _u8L("There is an update available. Open the preset bundle dialog to update it."));
-
+                            notify(_u8L("There is an update available. Open the preset bundle dialog to update it."));
                             update_available = false;
                         }
                         
@@ -8290,8 +8314,7 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                             preset_bundle->bundles.m_bundles.erase(bundle.id);
                             preset_bundle->bundles.WriteUnlock();
 
-                            std::string text = format(_L("%s has been removed."), bundle.name);
-                            wxGetApp().plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::RegularNotificationLevel,text);
+                            notify(format(_L("%s has been removed."), bundle.name));
                             has_deletion = true;
                         }
 
@@ -9049,6 +9072,17 @@ void GUI_App::open_plugins_dialog(size_t open_on_tab, const std::string& highlig
     }
 }
 
+void GUI_App::notify_plugin_permissions_changed(const std::string& plugin_key)
+{
+    // The dialog owns its webview and clears m_plugins_dlg from its destroy handler, so check the
+    // pointer here on the GUI thread rather than capturing it in an asynchronous callback.
+    if (is_closing() || m_plugins_dlg == nullptr)
+        return;
+
+    BOOST_LOG_TRIVIAL(debug) << "Plugins dialog refresh after a stored permission change for " << plugin_key;
+    m_plugins_dlg->refresh_permissions_if_visible();
+}
+
 void GUI_App::refresh_plugins()
 {
     // The metadata refresh blocks on disc discovery and a cloud round-trip, so run it on a worker
@@ -9620,6 +9654,11 @@ void GUI_App::MacOpenURL(const wxString& url)
 {
     if (url.empty())
         return;
+    // A cold launch delivers the URL before post_init, so open it there like a command-line URL.
+    if (!m_post_initialized) {
+        init_params->input_files = { into_u8(url) };
+        return;
+    }
     start_download(into_u8(url));
 }
 

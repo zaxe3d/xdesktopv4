@@ -10,6 +10,7 @@
 #include <boost/filesystem/operations.hpp>
 
 #include <fstream>
+#include <ios>
 #include <string>
 
 using namespace Slic3r;
@@ -77,6 +78,7 @@ TEST_CASE("Local machine agent replacements survive save and reload", "[AppConfi
     saved.printer_type     = "test-model";
     saved.printer_agent_id = "orca";
     saved.access_code      = "old-key";
+    saved.ca_file          = "old-ca.crt";
     config.update_local_machine(saved);
     config.save();
     REQUIRE_FALSE(config.dirty());
@@ -84,6 +86,7 @@ TEST_CASE("Local machine agent replacements survive save and reload", "[AppConfi
     BBLocalMachine replacement = saved;
     replacement.printer_agent_id = "moonraker";
     replacement.access_code = GENERATE("", "new-key", "88888888");
+    replacement.ca_file     = GENERATE("", "new-ca.crt");
     config.update_local_machine(replacement);
     REQUIRE(config.dirty());
     REQUIRE(config.get_local_machines().at(saved.dev_id) == replacement);
@@ -95,6 +98,29 @@ TEST_CASE("Local machine agent replacements survive save and reload", "[AppConfi
     REQUIRE_FALSE(reloaded.dirty());
     reloaded.update_local_machine(replacement);
     REQUIRE_FALSE(reloaded.dirty());
+}
+
+TEST_CASE("Local machines saved without an agent load as Bambu printers unless keyed by address", "[AppConfig]")
+{
+    ScopedDataDir data_dir("local-machine-legacy");
+    save_main_thread_id();
+    const std::string agent_field = GENERATE("", R"("printer_agent_id": "",)");
+    AppConfig config;
+    std::ofstream(config.config_path()) << R"({"local_machines": {)"
+                                        << R"("01P00A000000001": {)" << agent_field << R"("dev_ip": "192.168.1.20"},)"
+                                        << R"("192.168.1.30:7125": {)" << agent_field << R"("dev_ip": "192.168.1.30:7125"},)"
+                                        << R"("192.168.1.31:7125": {)" << agent_field << R"("dev_ip": "192.168.1.32"},)"
+                                        << R"("voron": {)" << agent_field << R"("dev_ip": "voron"},)"
+                                        << R"("01P00A000000002": {"printer_agent_id": "moonraker", "dev_ip": "192.168.1.40"})"
+                                        << "}}";
+
+    REQUIRE(config.load().empty());
+    const auto& machines = config.get_local_machines();
+    CHECK(machines.at("01P00A000000001").printer_agent_id == "bbl");
+    CHECK(machines.at("192.168.1.30:7125").printer_agent_id.empty());
+    CHECK(machines.at("192.168.1.31:7125").printer_agent_id.empty());
+    CHECK(machines.at("voron").printer_agent_id.empty());
+    CHECK(machines.at("01P00A000000002").printer_agent_id == "moonraker");
 }
 
 TEST_CASE("Clearing local credentials preserves another agent's record", "[AppConfig]")
@@ -262,3 +288,46 @@ TEST_CASE("peek_bool accepts the legacy spellings and tolerates a bad or missing
     CHECK_FALSE(AppConfig::peek_bool(write("broken", "{not json"), "k"));
     CHECK_FALSE(AppConfig::peek_bool((tmp.path() / "missing").string(), "k"));
 }
+
+TEST_CASE("A configuration without the checksum line loads", "[AppConfig][Regression]")
+{
+    ScopedDataDir data_dir("no-checksum");
+    // A person or a tool editing the file drops the checksum line, often with the newline after the closing brace.
+    const std::string ending = GENERATE("", "\n");
+    std::ofstream(AppConfig::config_path(data_dir.dir.string(), AppConfig::EAppMode::Editor), std::ios::binary)
+        << R"({"app":{"k":"v"}})" << ending;
+
+    AppConfig config;
+    REQUIRE(config.load().empty());
+    CHECK(config.get("k") == "v");
+}
+
+#ifdef _WIN32
+// Only Windows saves the checksum line, and a backup to restore a corrupted configuration from.
+TEST_CASE("A corrupted configuration is restored from a backup whose checksum matches", "[AppConfig]")
+{
+    ScopedDataDir data_dir("restore-backup");
+    save_main_thread_id();
+    AppConfig saved;
+    saved.set("k", "v");
+    saved.save();
+    std::ofstream(saved.config_path(), std::ios::binary) << "{not json";
+
+    AppConfig config;
+    REQUIRE(config.load().empty());
+    CHECK(config.get("k") == "v");
+}
+
+TEST_CASE("A backup without the checksum line is not restored", "[AppConfig][Regression]")
+{
+    ScopedDataDir data_dir("unverified-backup");
+    const std::string path = AppConfig::config_path(data_dir.dir.string(), AppConfig::EAppMode::Editor);
+    std::ofstream(path, std::ios::binary) << "{not json";
+    const std::string ending = GENERATE("", "\n");
+    std::ofstream(path + ".bak", std::ios::binary) << R"({"app":{"k":"v"}})" << ending;
+
+    AppConfig config;
+    CHECK_FALSE(config.load().empty());
+    CHECK(config.get("k").empty());
+}
+#endif

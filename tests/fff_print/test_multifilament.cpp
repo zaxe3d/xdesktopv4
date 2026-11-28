@@ -370,6 +370,28 @@ static std::set<int> tools_for_feature(const std::string& gcode, std::string_vie
     return tools;
 }
 
+// Choosing the filament of one infill or surface must not move the others off "Default", the object's filament.
+TEST_CASE("Infill and surfaces left on Default print with the object filament", "[MultiFilament]")
+{
+    const std::pair<const char *, std::string_view> features[] = {
+        { "sparse_infill_filament_id",  "Sparse infill" },
+        { "internal_solid_filament_id", "Internal solid infill" },
+        { "top_surface_filament_id",    "Top surface" },
+        { "bottom_surface_filament_id", "Bottom surface" },
+    };
+    const std::string set_key = GENERATE("sparse_infill_filament_id", "internal_solid_filament_id",
+                                         "top_surface_filament_id", "bottom_surface_filament_id");
+    CAPTURE(set_key);
+
+    DynamicPrintConfig config = multifilament_config(2, { { "skirt_loops", 0 }, { "brim_type", "no_brim" } });
+    config.set_deserialize_strict(set_key, "2");
+    const std::string gcode = slice({ cube(20) }, config);
+    for (const auto &[key, feature] : features) {
+        CAPTURE(feature);
+        CHECK(tools_for_feature(gcode, feature) == std::set<int>{ key == set_key ? 1 : 0 });
+    }
+}
+
 // A 20x20mm slab on a 4x4mm pillar: on the slab's first layer both walls are overhangs from end to end, so
 // only their wall index tells the inner wall from the outer one.
 TEST_CASE("Overhanging inner walls print with the inner wall filament", "[MultiFilament]")
@@ -467,6 +489,37 @@ TEST_CASE("Gap fill between walls does not schedule the sparse infill filament",
         }));
     REQUIRE(tools_for_feature(gcode, "Gap infill") == std::set<int>{ 0 });
     CHECK(tools_for_feature(gcode, "Sparse infill").empty());
+    CHECK(idle_tool_changes(gcode) == 0);
+}
+
+// Gap fill lies inside the outer wall, so choosing the outer wall filament must not move it.
+TEST_CASE("Gap fill between walls prints with the inner wall filament", "[MultiFilament]")
+{
+    const std::string gcode = slice({ make_cube(20., 1.9, 5.) },
+        multifilament_config(2, {
+            { "wall_generator",         "classic" },
+            { "wall_loops",             2 },
+            { "outer_wall_filament_id", 2 },
+            { "skirt_loops",            0 },
+            { "brim_type",              "no_brim" },
+        }));
+    REQUIRE(tools_for_feature(gcode, "Gap infill") == std::set<int>{ 0 });
+    CHECK(tools_for_feature(gcode, "Outer wall") == std::set<int>{ 1 });
+    CHECK(idle_tool_changes(gcode) == 0);
+}
+
+// One wall leaves a 1.1mm plate a gap between its two sides, and the inner wall filament is not in use.
+TEST_CASE("Gap fill with a single wall does not use the inner wall filament", "[MultiFilament]")
+{
+    const std::string gcode = slice({ make_cube(20., 1.1, 5.) },
+        multifilament_config(2, {
+            { "wall_generator",         "classic" },
+            { "wall_loops",             1 },
+            { "inner_wall_filament_id", 2 },
+            { "skirt_loops",            0 },
+            { "brim_type",              "no_brim" },
+        }));
+    REQUIRE(tools_for_feature(gcode, "Gap infill") == std::set<int>{ 0 });
     CHECK(idle_tool_changes(gcode) == 0);
 }
 
@@ -2137,6 +2190,33 @@ TEST_CASE("Unused extruder turns off on non-IMEX three-tool print", "[MultiFilam
     CHECK_FALSE(premature_s0_t2);
 }
 
+// The GUI re-applies the unchanged config after every slice; that must not invalidate it.
+TEST_CASE("Reapplying an unchanged config after slicing reports no change", "[MultiFilament]") {
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "wall_filament",                    "1" },
+        { "sparse_infill_filament",           "2" },
+        { "solid_infill_filament",            "2" },
+        { "enable_prime_tower",               "1" },
+        { "independent_support_layer_height", "1" },
+        { "wipe_tower_x",                     "50" },
+        { "wipe_tower_y",                     "50" },
+        // init_print sets it, so the reapply differs only in what apply() itself normalizes.
+        { "gcode_comments",                   "1" },
+    });
+    Model model;
+    Print print;
+    Slic3r::Test::init_print({ TestMesh::cube_with_hole }, print, model, config);
+    print.process();
+    const bool ept_before  = print.config().enable_prime_tower.value;
+    const bool islh_before = print.config().independent_support_layer_height.value;
+
+    const auto status = print.apply(model, config);
+
+    CHECK(print.config().enable_prime_tower.value == ept_before);
+    CHECK(print.config().independent_support_layer_height.value == islh_before);
+    CHECK(status == PrintBase::APPLY_STATUS_UNCHANGED);
+}
+
 static DynamicPrintConfig short_change_length_config() {
     DynamicPrintConfig config = multifilament_config(2, {
         // One value for two filaments: the tower must not read past it.
@@ -2212,4 +2292,92 @@ TEST_CASE("Nozzle change ramming is symmetric for identical filaments", "[MultiF
         CHECK(medians.back() > 0.);
     }
     CHECK_THAT(medians[0], Catch::Matchers::WithinRel(medians[1], 0.01));
+}
+
+// Two filaments on a two-nozzle Marlin printer that emits its machine limits, with the second
+// filament printing the infill so that its nozzle is used.
+static DynamicPrintConfig two_nozzle_map_config(const std::string &filament_map, const std::string &physical_extruder_map = "0")
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "gcode_flavor",                   "marlin2" },
+        { "emit_machine_limits_to_gcode",   1 },
+        { "single_extruder_multi_material", 0 },
+        { "nozzle_diameter",                "0.4,0.4" },
+        { "extruder_printable_height",      "0,0" },
+        { "printer_extruder_id",            "1,2" },
+        { "printer_extruder_variant",       "Direct Drive Standard,Direct Drive Standard" },
+        { "filament_map_mode",              "Manual" },
+        { "filament_map",                   filament_map },
+        { "physical_extruder_map",          physical_extruder_map },
+        { "sparse_infill_filament_id",      2 },
+        { "enable_prime_tower",             0 },
+        { "skirt_loops",                    0 },
+        { "brim_type",                      "no_brim" },
+        // the nozzles sit at different offsets, so the body shows which nozzle printed
+        { "extruder_offset",                "0x0,10x5" },
+    });
+    size_flush_to_nozzles(config);
+    // one value per nozzle and, for the paired keys, per silent/normal column
+    for (const char *key : { "machine_max_acceleration_x", "machine_max_acceleration_y", "machine_max_acceleration_z",
+                             "machine_max_acceleration_e", "machine_max_acceleration_extruding", "machine_max_acceleration_retracting",
+                             "machine_max_acceleration_travel", "machine_max_speed_x", "machine_max_speed_y", "machine_max_speed_z",
+                             "machine_max_speed_e", "machine_max_jerk_x", "machine_max_jerk_y", "machine_max_jerk_z",
+                             "machine_max_jerk_e", "machine_max_junction_deviation" })
+        config.set_key_value(key, new ConfigOptionFloats({ 500, 0, 1000, 0 }));
+    return config;
+}
+
+// The G-code without the timestamp line and the config block, which echo the config under test.
+static std::string gcode_body(const std::string &gcode)
+{
+    std::string body;
+    bool        in_config = false;
+    std::istringstream in(gcode);
+    for (std::string line; std::getline(in, line);) {
+        if (line.rfind("; CONFIG_BLOCK_START", 0) == 0)
+            in_config = true;
+        if (! in_config && line.rfind("; generated by", 0) != 0)
+            body += line + "\n";
+        if (line.rfind("; CONFIG_BLOCK_END", 0) == 0)
+            in_config = false;
+    }
+    return body;
+}
+
+// A filament_map entry the printer has no nozzle for prints on the first nozzle.
+TEST_CASE("A filament_map entry outside the nozzle range prints that filament on the first nozzle", "[MultiFilament]")
+{
+    const std::string nozzle1 = gcode_body(slice({ cube(20) }, two_nozzle_map_config("1,1")));
+    const std::string nozzle2 = gcode_body(slice({ cube(20) }, two_nozzle_map_config("1,2")));
+    REQUIRE(nozzle1.find("M201 ") != std::string::npos);
+    // the nozzles are distinguishable in the body
+    REQUIRE(nozzle1 != nozzle2);
+
+    const std::string bad_value = GENERATE(as<std::string>(), "0", "3", "-1", "100");
+    DYNAMIC_SECTION("filament 2 mapped to nozzle " << bad_value) {
+        const std::string body = gcode_body(slice({ cube(20) }, two_nozzle_map_config("1," + bad_value)));
+        CHECK(body == nozzle1);
+        CHECK(body != nozzle2);
+    }
+}
+
+// In-range maps are left as they are.
+TEST_CASE("A filament_map within the nozzle range is not changed", "[MultiFilament]")
+{
+    DynamicPrintConfig config = two_nozzle_map_config("1,2");
+    Print              print;
+    init_and_process_print({ cube(20) }, print, config);
+    CHECK(print.config().filament_map.values == std::vector<int>({ 1, 2 }));
+}
+
+// The map value is a firmware tool number, so a value outside the nozzle range must not index the
+// per-nozzle first-filament table.
+TEST_CASE("A physical_extruder_map entry outside the nozzle range still exports", "[MultiFilament]")
+{
+    const std::string map = GENERATE(as<std::string>(), "0,-1", "0,2", "0,100", "-1,0");
+    DYNAMIC_SECTION("physical_extruder_map " << map) {
+        const std::string gcode = slice({ cube(20) }, two_nozzle_map_config("1,2", map));
+        CHECK(gcode.find("; CONFIG_BLOCK_END") != std::string::npos);
+        CHECK(gcode.find("; EXECUTABLE_BLOCK_END") != std::string::npos);
+    }
 }

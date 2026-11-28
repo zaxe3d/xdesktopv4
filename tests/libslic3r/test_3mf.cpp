@@ -5,6 +5,7 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "catch2/generators/catch_generators_range.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
@@ -1354,6 +1355,7 @@ SCENARIO("BBS 3MF round-trips per-plate IMEX state (parallel mode + head filamen
         plate0->plate_index = 0;
         plate0->config.set_key_value("imex_parallel_mode",     new ConfigOptionString(hostile_mode));
         plate0->config.set_key_value("imex_head_filament_map", new ConfigOptionString(hostile_hfm));
+        plate0->config.set_key_value("skirt_start_angle",      new ConfigOptionFloat(12.5));
         src_plates.push_back(plate0);
 
         WHEN("the model is saved to BBS 3MF and loaded back") {
@@ -1395,6 +1397,12 @@ SCENARIO("BBS 3MF round-trips per-plate IMEX state (parallel mode + head filamen
                 auto *hfm_opt = dst_plates[0]->config.option<ConfigOptionString>("imex_head_filament_map");
                 REQUIRE(hfm_opt != nullptr);
                 REQUIRE(hfm_opt->value == hostile_hfm);
+            }
+            THEN("skirt_start_angle round-trips with its fraction") {
+                REQUIRE(dst_plates.size() >= 1);
+                auto *angle_opt = dst_plates[0]->config.option<ConfigOptionFloat>("skirt_start_angle");
+                REQUIRE(angle_opt != nullptr);
+                REQUIRE_THAT(angle_opt->value, Catch::Matchers::WithinAbs(12.5, 1e-6));
             }
 
             release_PlateData_list(dst_plates);
@@ -2075,6 +2083,48 @@ SCENARIO("Published per-extruder printer keys mask the other extruders to their 
             }
         }
     }
+}
+
+// A per-extruder process key ("outer_wall_speed#1") masks the other extruders to their defaults, as
+// the printer keys do. A bare process key keeps whole-vector serialization.
+TEST_CASE("Published per-extruder process keys mask the other extruders to their defaults", "[3mf]")
+{
+    // outer_wall_speed is a nullable float vector, so its values and default use ConfigOptionFloatsNullable.
+    DynamicPrintConfig full_cfg = DynamicPrintConfig::full_print_config();
+    full_cfg.opt<ConfigOptionFloatsNullable>("outer_wall_speed")->values = { 200., 150., 120. };
+
+    const ConfigOptionFloatsNullable* default_speed = print_config_def.get("outer_wall_speed")->get_default_value<ConfigOptionFloatsNullable>();
+    REQUIRE(default_speed != nullptr);
+    REQUIRE(!default_speed->values.empty());
+    const double default_value = default_speed->values.front();
+
+    SECTION("the selected extruder's value survives and the others hold the default") {
+        DynamicPrintConfig filtered_cfg = filter_published_config(full_cfg, { "outer_wall_speed#1" }, {});
+        const std::vector<double>& values = filtered_cfg.opt<ConfigOptionFloatsNullable>("outer_wall_speed")->values;
+        REQUIRE(values.size() == 3);
+        CHECK_THAT(values[1], Catch::Matchers::WithinAbs(150., 1e-6));
+        CHECK_THAT(values[0], Catch::Matchers::WithinAbs(default_value, 1e-6));
+        CHECK_THAT(values[2], Catch::Matchers::WithinAbs(default_value, 1e-6));
+    }
+
+    SECTION("the bare key serializes the whole vector") {
+        DynamicPrintConfig filtered_cfg = filter_published_config(full_cfg, { "outer_wall_speed" }, {});
+        const std::vector<double>& values = filtered_cfg.opt<ConfigOptionFloatsNullable>("outer_wall_speed")->values;
+        REQUIRE(values.size() == 3);
+        CHECK_THAT(values[0], Catch::Matchers::WithinAbs(200., 1e-6));
+        CHECK_THAT(values[1], Catch::Matchers::WithinAbs(150., 1e-6));
+        CHECK_THAT(values[2], Catch::Matchers::WithinAbs(120., 1e-6));
+    }
+}
+
+// Every per-extruder process key needs a default: masking restores the unselected slots with it,
+// and a key without one is dropped from the published payload.
+TEST_CASE("Every per-extruder process key has a default to mask unused slots with", "[3mf]")
+{
+    const std::string key = GENERATE(Catch::Generators::from_range(print_options_with_variant));
+    const ConfigOptionDef* def = print_config_def.get(key);
+    REQUIRE(def != nullptr);
+    CHECK(def->default_value.get() != nullptr);
 }
 
 // The extended per-entry fields (full dump list, published type and colour) travel inside the

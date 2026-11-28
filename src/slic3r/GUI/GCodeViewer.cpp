@@ -24,10 +24,10 @@
 #include "FilamentGroupPopup.hpp"
 #include "GLToolbar.hpp"
 #include "libslic3r/BeltTransform.hpp"
-#include "libslic3r/GCode/MachineFrameTransform.hpp"
 #include "MsgDialog.hpp"
 #include <boost/container_hash/hash.hpp>
 #include "slic3r/GUI/MeshUtils.hpp"
+#include <initializer_list>
 #include <set>
 #include <string>
 #include "libvgcode/include/Types.hpp"
@@ -360,9 +360,11 @@ void GCodeViewer::SequentialView::Marker::render(int canvas_width, int canvas_he
     const Camera& camera = wxGetApp().plater()->get_camera();
     const Transform3d& view_matrix = camera.get_view_matrix();
     float scale_factor = m_scale_factor;
-    const Transform3d model_matrix = (Geometry::translation_transform((m_world_position + m_model_z_offset * Vec3f::UnitZ()).cast<double>()) *
-        Geometry::translation_transform(scale_factor * m_model.get_bounding_box().size().z() * Vec3d::UnitZ()) * Geometry::rotation_transform({ M_PI, 0.0, 0.0 })) *
-        Geometry::scale_transform(scale_factor);
+    // ORCA Tilt the model around the nozzle tip
+    const Transform3d tilt(Eigen::Quaterniond::FromTwoVectors(Vec3d::UnitZ(), m_nozzle_axis));
+    const Transform3d model_matrix = Geometry::translation_transform(m_world_position.cast<double>()) * tilt *
+        Geometry::translation_transform((m_model_z_offset + scale_factor * m_model.get_bounding_box().size().z()) * Vec3d::UnitZ()) *
+        Geometry::rotation_transform({ M_PI, 0.0, 0.0 }) * Geometry::scale_transform(scale_factor);
     shader->set_uniform("view_model_matrix", view_matrix * model_matrix);
     shader->set_uniform("projection_matrix", camera.get_projection_matrix());
     const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
@@ -781,9 +783,15 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
 
         ImGui::BeginGroup(); // group contents to make information area more compact
 
+        // Preview vertices include the plate offset for rendering in scene coordinates.
+        // Show the position relative to the current plate instead.
+        auto pos = vertex.position;
+        const Vec3d plate_origin = wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_origin();
+        pos[0] -= static_cast<float>(plate_origin.x());
+        pos[1] -= static_cast<float>(plate_origin.y());
+
         // ORCA Use colorized axis labels & reduce precision on large-scale prints,
         // show one more decimal when the G-code was exported with high precision
-        auto pos       = vertex.position;
         int  max_value = std::round(std::max(std::max(pos[0], pos[1]), pos[2]));
         auto precision = m_high_precision_gcode ? (max_value > 9999 ? "%.2f" : max_value > 999 ? "%.3f" : "%.4f")
                                                 : (max_value > 9999 ? "%.1f" : max_value > 999 ? "%.2f" : "%.3f");
@@ -1351,52 +1359,6 @@ std::vector<int> GCodeViewer::get_plater_extruder()
     return m_plater_extruder;
 }
 
-// Belt printers: compute the full machine->model back-transform from the print
-// config, so the "designed" (upright) G-code preview maps each toolpath vertex
-// back to Cartesian space. The G-code forward pipeline is (BeltKinematics::
-// to_machine_coords):  gcode = MachineFrame( AxisRemap( X ) ), with X the model
-// already un-rotated to Cartesian by the back-transform. So the inverse is:
-//   model = AxisRemap^-1 . MachineFrame^-1
-// (origin-snap is a per-instance translation that only shifts position, not
-// orientation, so it is intentionally omitted.)
-static Transform3d compute_belt_back_transform(const PrintConfig& cfg)
-{
-    if (!cfg.belt_printer.value)
-        return Transform3d::Identity();
-
-    MachineFrameTransform mft;
-    mft.init_from_config(cfg);
-    const Transform3d mf_inv = mft.is_active() ? Transform3d(mft.transform().inverse())
-                                               : Transform3d::Identity();
-
-    // Forward G-code axis remap as an affine matrix (out_i = sign * in[r_i % 3], plus a
-    // build-volume offset for Rev axes). This is the matrix form of the per-point
-    // GCodeWriter::apply_axis_remap (row convention: each OUTPUT axis selects an input
-    // axis + sign) and MUST stay in sync with it. The build-volume max matches what the
-    // writer is fed in GCode.cpp (printable_area max + printable_height). (Follow-up:
-    // precompute this matrix once in GCodeWriter and share it with apply_axis_remap to
-    // remove the parallel encoding.)
-    Transform3d ar = Transform3d::Identity();
-    const int rr[3] = { int(cfg.gcode_remap_x.value), int(cfg.gcode_remap_y.value), int(cfg.gcode_remap_z.value) };
-    if (rr[0] != 0 || rr[1] != 1 || rr[2] != 2) {
-        BoundingBoxf bbox_bed(cfg.printable_area.values);
-        const Vec3d vmax(bbox_bed.max.x(), bbox_bed.max.y(), cfg.printable_height.value);
-        Matrix3d M = Matrix3d::Zero();
-        Vec3d    t = Vec3d::Zero();
-        for (int i = 0; i < 3; ++i) {
-            const int axis = rr[i] % 3;
-            if (rr[i] < 3)      M(i, axis) =  1.0;
-            else if (rr[i] < 6) M(i, axis) = -1.0;
-            else              { M(i, axis) = -1.0; t[i] = vmax[axis]; }
-        }
-        ar.linear()      = M;
-        ar.translation() = t;
-    }
-    const Transform3d ar_inv = ar.inverse();
-
-    return ar_inv * mf_inv;
-}
-
 //BBS: always load shell at preview
 void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const Print& print, const std::vector<std::string>& str_tool_colors,
                 const std::vector<std::string>& str_color_print_colors, const BuildVolume& build_volume,
@@ -1470,7 +1432,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     // raw machine-frame G-code is shown (useful for checking the transform itself).
     const bool is_belt = m_belt_view_enabled && print.config().belt_printer.value;
     Transform3d belt_inv = (is_belt && m_belt_show_designed)
-        ? compute_belt_back_transform(print.config()) : Transform3d::Identity();
+        ? BeltTransformPipeline::build_gcode_back_transform(print.config()) : Transform3d::Identity();
     // Belt: move positions are stored as gcode_Z + belt_z_origin (the start G-code's
     // purge-blob advance baked into the machine-Z origin by its G92 Z0 resets). Subtract
     // that constant before the linear back-transform so every toolpath maps to the model's
@@ -1566,9 +1528,19 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
             const Vec3d d = model_bb.min - tp_bb.min;
             belt_inv = Transform3d(Eigen::Translation3d(d)) * belt_inv;
         }
+        // The masses into the toolpaths' frame.
+        m_plate_mass.transform(belt_inv);
+        for (std::vector<GCodeProcessorResult::ObjectMass>* masses : { &m_object_masses, &m_body_masses, &m_support_masses })
+            for (GCodeProcessorResult::ObjectMass& mass : *masses)
+                mass.transform(belt_inv);
     }
     libvgcode::GCodeInputData data = libvgcode::convert(gcode_result, str_tool_colors, str_color_print_colors, m_viewer,
         apply_belt ? &belt_inv : nullptr);
+    // ORCA Tilt the marker to the layer normal of the designed belt view
+    Vec3d nozzle_axis = Vec3d::UnitZ();
+    if (apply_belt)
+        nozzle_axis = BeltTransformPipeline::build_rotation_matrix(print.config()).row(2).transpose();
+    m_sequential_view.marker.set_nozzle_axis(nozzle_axis);
 
 //#define ENABLE_DATA_EXPORT 1
 //#if ENABLE_DATA_EXPORT
@@ -2403,6 +2375,7 @@ void GCodeViewer::render_markers(int canvas_width, int canvas_height)
                                              prim_pos.z() };
                         m_sequential_view.m_imex_secondary_markers[i].set_world_position(sec_pos);
                         m_sequential_view.m_imex_secondary_markers[i].set_z_offset(m_z_offset + 0.5f);
+                        m_sequential_view.m_imex_secondary_markers[i].set_nozzle_axis(m_sequential_view.marker.get_nozzle_axis());
                         carriage_box_draws.push_back({
                             sec_pos, carriage_colors[i + 1],
                             carriage.box_offset_x, carriage.box_offset_y });
@@ -3274,7 +3247,7 @@ void GCodeViewer::render_toolpaths()
     Matrix4f view = camera.get_view_matrix().matrix().cast<float>();
     // Belt "designed" (upright) view is produced by back-transforming the toolpath
     // GEOMETRY into model space at load time (see load_as_gcode ->
-    // compute_belt_back_transform -> libvgcode::convert). The camera is left untouched
+    // BeltTransformPipeline::build_gcode_back_transform -> libvgcode::convert). The camera is left untouched
     // here; transforming the view as well would double-apply the inverse. Baking the
     // transform into the geometry (not the camera) also keeps the bed and toolpaths in
     // the same frame so they stay aligned.
