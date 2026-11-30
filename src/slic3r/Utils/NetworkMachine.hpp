@@ -14,6 +14,8 @@
 #include <boost/bind.hpp>
 #include <curl/curl.h>
 
+#include <wx/event.h>
+
 using namespace std;
 using namespace boost::algorithm;
 using namespace boost::property_tree;

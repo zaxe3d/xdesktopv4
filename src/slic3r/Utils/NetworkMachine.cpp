@@ -6,6 +6,8 @@
 #include "../GUI/NotificationManager.hpp"
 #include "ZaxeDeviceCapabilities.hpp"
 
+#include <wx/mstream.h>
+
 namespace fs = boost::filesystem;
 
 namespace {

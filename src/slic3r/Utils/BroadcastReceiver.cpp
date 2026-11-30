@@ -1,5 +1,7 @@
 #include "BroadcastReceiver.hpp"
 
+#include <boost/format.hpp>
+
 namespace Slic3r {
 wxDEFINE_EVENT(EVT_BROADCAST_RECEIVED, wxCommandEvent);
 

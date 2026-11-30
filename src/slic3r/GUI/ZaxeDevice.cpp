@@ -14,6 +14,9 @@
 #include <boost/algorithm/string.hpp>
 #include <boost/filesystem.hpp>
 
+#include <wx/filename.h>
+#include <wx/stdpaths.h>
+
 namespace Slic3r::GUI {
 const wxString gray100{"#F2F4F7"};
 const wxString gray200{"#EAECF0"};

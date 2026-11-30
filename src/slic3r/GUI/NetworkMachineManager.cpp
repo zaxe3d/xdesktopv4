@@ -9,6 +9,8 @@
 #include "../Utils/ASCIIFolding.hpp"
 #include <regex>
 
+#include <wx/stdpaths.h>
+
 namespace Slic3r::GUI {
 
 // Comprehensive filename sanitization for cross-platform compatibility
