@@ -90,7 +90,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 360
     env:
-      VERSION: ${{ needs.prepare.outputs.version }}
+      XDESKTOP_VERSION: ${{ needs.prepare.outputs.version }}
       NSIS_VERSION: '3.13'
       NSIS_SHA256: BA63DFFC4410EE89193E1CB5A41989991BD77C61068DA17E3156D136B7B0B3D8
     steps:
@@ -229,14 +229,14 @@ jobs:
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (-not $installer) { throw "No XDesktop_Windows_Installer_*.exe in build" }
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item $installer.FullName "dist/XDesktop-$env:VERSION-Windows-x64.exe"
+          Copy-Item $installer.FullName "dist/XDesktop-$env:XDESKTOP_VERSION-Windows-x64.exe"
           Get-ChildItem dist | Format-Table Name, Length
 
       - name: Upload the installer
         uses: actions/upload-artifact@v7
         with:
-          name: XDesktop-${{ env.VERSION }}-Windows-x64.exe
-          path: dist/XDesktop-${{ env.VERSION }}-Windows-x64.exe
+          name: XDesktop-${{ env.XDESKTOP_VERSION }}-Windows-x64.exe
+          path: dist/XDesktop-${{ env.XDESKTOP_VERSION }}-Windows-x64.exe
           retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
           compression-level: 0
           if-no-files-found: error
@@ -400,7 +400,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     env:
-      VERSION: ${{ needs.prepare.outputs.version }}
+      XDESKTOP_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -461,14 +461,14 @@ jobs:
           mkdir -p "$dmg_dir" dist
           cp -R build_universal/XDesktop/XDesktop.app "$dmg_dir/"
           ln -s /Applications "$dmg_dir/Applications"
-          create_dmg "XDesktop" "$dmg_dir" "dist/XDesktop-$VERSION-macOS-universal.dmg"
+          create_dmg "XDesktop" "$dmg_dir" "dist/XDesktop-$XDESKTOP_VERSION-macOS-universal.dmg"
           ls -l dist
 
       - name: Upload the DMG
         uses: actions/upload-artifact@v7
         with:
-          name: XDesktop-${{ env.VERSION }}-macOS-universal.dmg
-          path: dist/XDesktop-${{ env.VERSION }}-macOS-universal.dmg
+          name: XDesktop-${{ env.XDESKTOP_VERSION }}-macOS-universal.dmg
+          path: dist/XDesktop-${{ env.XDESKTOP_VERSION }}-macOS-universal.dmg
           retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
           compression-level: 0
           if-no-files-found: error
@@ -484,7 +484,9 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 360
     env:
-      VERSION: ${{ needs.prepare.outputs.version }}
+      # Not named VERSION: appimagetool puts $VERSION into the AppImage file
+      # name, and build_appimage.sh expects XDesktop-<arch>.AppImage.
+      XDESKTOP_VERSION: ${{ needs.prepare.outputs.version }}
       # build_linux.sh -l -L: clang and ld.lld, as upstream's Linux CI. Clear
       # it to build with GCC; the dependency cache key follows it.
       LINUX_COMPILER_FLAGS: -lL
@@ -594,18 +596,18 @@ jobs:
         shell: bash
         run: |
           test -x build/package/bin/ffplay
-          appimage="build/XDesktop_Linux_V$VERSION.AppImage"
+          appimage="build/XDesktop_Linux_V$XDESKTOP_VERSION.AppImage"
           test -f "$appimage"
           mkdir -p dist
-          cp "$appimage" "dist/XDesktop-$VERSION-Linux-x86_64.AppImage"
-          chmod +x "dist/XDesktop-$VERSION-Linux-x86_64.AppImage"
+          cp "$appimage" "dist/XDesktop-$XDESKTOP_VERSION-Linux-x86_64.AppImage"
+          chmod +x "dist/XDesktop-$XDESKTOP_VERSION-Linux-x86_64.AppImage"
           ls -l dist
 
       - name: Upload the AppImage
         uses: actions/upload-artifact@v7
         with:
-          name: XDesktop-${{ env.VERSION }}-Linux-x86_64.AppImage
-          path: dist/XDesktop-${{ env.VERSION }}-Linux-x86_64.AppImage
+          name: XDesktop-${{ env.XDESKTOP_VERSION }}-Linux-x86_64.AppImage
+          path: dist/XDesktop-${{ env.XDESKTOP_VERSION }}-Linux-x86_64.AppImage
           retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
           compression-level: 0
           if-no-files-found: error
