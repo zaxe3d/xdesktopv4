@@ -11,6 +11,8 @@ The **XDesktop beta** workflow (.github/workflows/xdesktop_beta.yml) builds the 
 <version> is SoftFever_VERSION from version.inc. Every package contains the camera player built by scripts/build_ffplay_windows.sh (MSYS2 UCRT64), build_ffplay_macos.sh (universal) or build_ffplay_linux.sh. Dependencies and ffplay are cached (Actions cache, keyed on deps/** and the ffplay scripts). The slicer is configured with -DSLIC3R_WARNINGS=OFF on all three platforms, as in the local Zaxe builds: with warnings on, clang turns every warning in our code into an error (-Werror). Nothing is signed, notarised or published; the packages are kept as workflow artifacts for 14 days.
 
 ## Running it
+For now a push to a ci/ branch builds **only the Windows installer**. macOS and Linux run only from **Run workflow** with the build_macos / build_linux boxes ticked; that button appears only once this workflow file is on the default branch.
+
 1. Get the branch into your own clone and push it to a ci/ branch (the push starts the build):
    ~~~sh
    git fetch /Users/baki/agent-workspace/xdesktopv4 agent/upstream-v2.5.0-beta:agent/upstream-v2.5.0-beta
@@ -19,7 +21,7 @@ The **XDesktop beta** workflow (.github/workflows/xdesktop_beta.yml) builds the 
    (git fetch refuses to update a branch that is checked out; switch to another branch first.)
 2. GitHub → Actions → **XDesktop beta** → the run for ci/beta-build. If Actions is disabled on the fork, enable it first; the upstream OrcaSlicer workflows are guarded and do not run here.
 3. To build again: push new commits to the same branch, or "Re-run all jobs" on the run page. The **Run workflow** button only appears once this workflow file is on the default branch (GitHub rule for workflow_dispatch).
-4. When the run is green, the three packages are under **Artifacts** at the bottom of the run summary. Each downloads as a zip holding the package. Linux: chmod +x the AppImage after unzipping.
+4. When the run is green, the packages are under **Artifacts** at the bottom of the run summary. Each downloads as a zip holding the package. Linux: chmod +x the AppImage after unzipping.
 
 ## Duration
 - First run (all dependencies built): about 3-5 hours; the macOS dependencies are built per architecture in parallel.

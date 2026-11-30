@@ -12,9 +12,10 @@
 # pre-release version such as 4.4.0-beta1 makes the app use the XDesktopv4Beta
 # config folder.
 #
-# Starts on a push to a ci/** branch. "Run workflow" in the Actions tab works
-# once this file is on the repository's default branch (a GitHub rule for
-# workflow_dispatch).
+# A push to a ci/** branch builds the Windows installer only. macOS and Linux
+# run only from "Run workflow" with build_macos / build_linux ticked, which
+# works once this file is on the repository's default branch (a GitHub rule
+# for workflow_dispatch).
 #
 # The dependency trees and the ffplay binaries are kept in the Actions cache,
 # keyed on the files they are built from, so only the first run (or a run
@@ -24,6 +25,15 @@ name: XDesktop beta
 
 on:
   workflow_dispatch:
+    inputs:
+      build_macos:
+        description: 'Also build the macOS universal DMG'
+        type: boolean
+        default: false
+      build_linux:
+        description: 'Also build the Linux x86_64 AppImage'
+        type: boolean
+        default: false
   push:
     branches:
       - 'ci/**'
@@ -247,6 +257,7 @@ jobs:
   # ---------------------------------------------------------------------------
   macos-ffplay:
     name: macOS ffplay
+    if: github.event_name == 'workflow_dispatch' && inputs.build_macos
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -293,6 +304,7 @@ jobs:
   macos-arch:
     name: macOS ${{ matrix.arch }} app
     needs: [prepare, macos-ffplay]
+    if: github.event_name == 'workflow_dispatch' && inputs.build_macos
     runs-on: macos-15
     timeout-minutes: 360
     strategy:
@@ -397,6 +409,7 @@ jobs:
   macos-universal:
     name: macOS universal DMG
     needs: [prepare, macos-ffplay, macos-arch]
+    if: github.event_name == 'workflow_dispatch' && inputs.build_macos
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -479,6 +492,7 @@ jobs:
   linux-appimage:
     name: Linux x86_64 AppImage
     needs: prepare
+    if: github.event_name == 'workflow_dispatch' && inputs.build_linux
     # Ubuntu 22.04 (glibc 2.35): the AppImage and ffplay also run on
     # Debian 12 and Pardus 23 (glibc 2.36).
     runs-on: ubuntu-22.04
