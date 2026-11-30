@@ -14,7 +14,11 @@
 
 #include <chrono>
 #include <memory>
+#include <string>
+#include <unordered_map>
 
+#include <wx/panel.h>
+#include <wx/sizer.h>
 #include <wx/timer.h>
 
 namespace Slic3r {

@@ -1,8 +1,15 @@
 #pragma once
 
+#include <wx/bitmap.h>
 #include <wx/panel.h>
+#include <wx/sizer.h>
 #include <wx/statbmp.h>
+#include <wx/textctrl.h>
+#include <wx/timer.h>
+#include <functional>
+#include <memory>
 #include <optional>
+#include <string>
 
 #include "Widgets/Label.hpp"
 #include "Widgets/ProgressBar.hpp"

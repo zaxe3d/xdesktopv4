@@ -5,6 +5,11 @@
 
 #include <algorithm> // std::min
 #include <atomic>
+#include <ctime>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <string>
 
 #include <boost/unordered_map.hpp>
 #include <boost/thread.hpp>
@@ -14,7 +19,9 @@
 #include <boost/bind.hpp>
 #include <curl/curl.h>
 
+#include <wx/bitmap.h>
 #include <wx/event.h>
+#include <wx/versioninfo.h>
 
 using namespace std;
 using namespace boost::algorithm;

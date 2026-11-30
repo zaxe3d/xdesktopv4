@@ -6,6 +6,9 @@
 
 #include "nlohmann/json.hpp"
 
+#include <memory>
+#include <string>
+
 namespace Slic3r {
 class ZaxeArchive
 {

@@ -4,6 +4,7 @@
 #include <boost/log/trivial.hpp>
 
 #include <wx/app.h>
+#include <wx/sckaddr.h>
 #include <wx/socket.h>
 #include <wx/event.h>
 

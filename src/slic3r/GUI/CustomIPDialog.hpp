@@ -1,5 +1,8 @@
 #pragma once
 
+#include <string>
+#include <vector>
+
 #include <wx/listctrl.h>
 
 #include "GUI_Utils.hpp"
