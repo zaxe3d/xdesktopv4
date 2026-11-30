@@ -510,6 +510,16 @@ jobs:
           useLocalCache: true
           useCloudCache: true
 
+      # The ubuntu-22.04 image ships libunwind-14-dev (LLVM 14), which conflicts
+      # with libunwind-dev, a dependency of libgstreamer1.0-dev from
+      # scripts/linux.d/debian, so apt stops with "held broken packages".
+      - name: Remove the conflicting libunwind-14-dev
+        shell: bash
+        run: |
+          if dpkg -s libunwind-14-dev >/dev/null 2>&1; then
+            sudo apt-get remove -y libunwind-14-dev
+          fi
+
       # build_linux.sh -u: the distribution packages (scripts/linux.d/debian).
       - name: Install build packages
         uses: ./.github/actions/apt-install-deps
