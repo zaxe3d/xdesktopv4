@@ -1,5 +1,7 @@
 #include "ZaxeConfigHelper.hpp"
 
+#include <boost/algorithm/string.hpp>
+
 namespace Slic3r {
 
 std::string ZaxeConfigHelper::get_cfg_value(const DynamicPrintConfig& cfg,

@@ -9,6 +9,8 @@
 #include <openssl/md5.h>
 #include <algorithm>
 
+#include <boost/algorithm/string.hpp>
+
 #define ZAXE_FILE_VERSION "4.0.1"
 
 namespace Slic3r {

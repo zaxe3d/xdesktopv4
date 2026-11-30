@@ -11,6 +11,7 @@
 
 #include <set>
 
+#include <boost/algorithm/string.hpp>
 #include <boost/filesystem.hpp>
 
 namespace Slic3r::GUI {
