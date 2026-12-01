@@ -186,6 +186,10 @@ public:
     void uploadFTP(const char *filename, const std::string& pin, const char *uploadAs = "");
     void uploadHTTPS(const char *filename, const std::string& pin, const char *uploadAs = "");
     void upload(const char *filename, const std::string& pin, const char *uploadAs = "");
+    // Asks the running upload to stop; its transfer progress callback aborts the transfer.
+    // Called on the GUI thread, read on the upload thread.
+    void cancelUpload();
+    bool isUploadCancelRequested() const { return m_cancel_upload.load(); }
     void downloadAvatar();
     void changeName(const char *new_name);
     void fw_update();
@@ -240,6 +244,7 @@ private:
 
     void request(const std::string& command, const std::string& pin = ""); // does a request with intended command on device.
     void send(ptree pt); // sends ptree as json string to websocket (m_ws).
+    void onUploadCancelled(); // upload thread: resets the uploading state after a cancelled transfer.
 
     // Websocket of the running session; set and reset by run() on the io thread, used by send()
     // and shutdown() on the GUI thread. Only accessed under m_ws_mtx, and only while it is set
@@ -251,6 +256,7 @@ private:
     std::atomic<bool> m_running{true}; // cleared by shutdown(); not set in run() so a shutdown before the thread starts is kept.
     std::atomic<bool> m_finished{false}; // set at the end of run().
     std::atomic<bool> m_close_posted{false}; // only one EVT_MACHINE_CLOSE per machine.
+    std::atomic<bool> m_cancel_upload{false}; // set by cancelUpload(), cleared when an upload starts.
 
     std::mutex m_ftp_mtx;
 };

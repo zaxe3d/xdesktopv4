@@ -135,6 +135,9 @@ private:
     void toggleDeviceNameWidgets();
 
     void confirm(std::function<void()> cb, const wxString& question = _L("Are you sure?"));
+    bool isUploadingOnly() const; // a file is being sent and no print is running.
+    bool canCancelUpload() const; // the running upload may be cancelled from the card.
+    void cancelUpload();
     void cancelViaPin();
     void togglePreheatViaPin();
     void unloadFilamentViaPin();

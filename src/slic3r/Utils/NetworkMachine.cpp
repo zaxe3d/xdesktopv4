@@ -462,6 +462,10 @@ int xfercb(void *userp, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal
 {
     auto self = static_cast<NetworkMachine*>(userp);
 
+    // A non-zero return makes curl abort the transfer (CURLE_ABORTED_BY_CALLBACK).
+    if (self->isUploadCancelRequested())
+        return 1;
+
     bool send_event = false;
     if (ultotal <= 0.0 && self->upload_progress_info->progress != 0) {
         self->upload_progress_info->progress         = 0;
@@ -525,10 +529,14 @@ int xfercb(void *userp, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal
         }
 
         if (send_event) {
-            GUI::wxGetApp().CallAfter([self]() {
-                MachineNewMessageEvent evt(EVT_MACHINE_NEW_MESSAGE, "upload_progress", {}, self, wxID_ANY);
-                evt.SetEventObject(self->m_evtHandler);
-                wxPostEvent(self->m_evtHandler, evt);
+            // The machine may be gone by the time the GUI thread runs this.
+            GUI::wxGetApp().CallAfter([weak_self = self->weak_from_this()]() {
+                auto machine = weak_self.lock();
+                if (!machine)
+                    return;
+                MachineNewMessageEvent evt(EVT_MACHINE_NEW_MESSAGE, "upload_progress", {}, machine.get(), wxID_ANY);
+                evt.SetEventObject(machine->m_evtHandler);
+                wxPostEvent(machine->m_evtHandler, evt);
             });
         }
     }
@@ -554,6 +562,7 @@ void NetworkMachine::uploadHTTP(const char* filename, const char* uploadAs)
     
     xfercb(this, 0.0, 0.0, 0.0, 0.0);
     states->uploading_zaxe_file = true;
+    bool        aborted         = false;
     std::string url             = "http://" + ip + "/upload.cgi:" + std::to_string(m_httpPort);
     auto        http            = Http::post(std::move(url));
     http.form_add_file("file", filename, uploadAs)
@@ -573,9 +582,16 @@ void NetworkMachine::uploadHTTP(const char* filename, const char* uploadAs)
                                             name % error % status % body;
         })
         .on_progress([&](Http::Progress progress, bool& cancel) {
-            xfercb(static_cast<void *>(this), progress.dltotal, progress.dlnow, progress.ultotal, progress.ulnow);
+            if (xfercb(static_cast<void *>(this), progress.dltotal, progress.dlnow, progress.ultotal, progress.ulnow) != 0) {
+                cancel  = true;
+                aborted = true;
+            }
         })
         .perform_sync();
+
+    // A cancelled request calls neither on_complete nor on_error.
+    if (aborted)
+        onUploadCancelled();
 }
 
 void NetworkMachine::uploadFTP(const char *filename, const std::string& pin, const char *uploadAs)
@@ -677,7 +693,9 @@ void NetworkMachine::uploadFTP(const char *filename, const std::string& pin, con
 #endif
     }
     auto res = curl_easy_perform(curl_handle);
-    if (CURLE_OK != res) {
+    if (res == CURLE_ABORTED_BY_CALLBACK && isUploadCancelRequested()) {
+        onUploadCancelled();
+    } else if (CURLE_OK != res) {
         BOOST_LOG_TRIVIAL(warning) << boost::format(
                                           "Networkmachine - Couldn't connect to machine [%1% - %2%] for uploading print. ERROR_CODE: %3%") %
                                           name % ip % res;
@@ -805,19 +823,23 @@ void NetworkMachine::uploadHTTPS(const char *filename, const std::string& pin, c
     ::curl_easy_setopt(curl_handle, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2);
 
     auto res = curl_easy_perform(curl_handle);
-    if (CURLE_OK != res) {
-        BOOST_LOG_TRIVIAL(warning) << boost::format(
-                                          "Networkmachine - Couldn't connect to server [%1% - %2%] for uploading print. ERROR_CODE: %3%") %
-                                          name % ip % res;
-        GUI::wxGetApp().plater()->get_notification_manager()->push_notification(GUI::NotificationType::CustomNotification,
-                                                                           GUI::NotificationManager::NotificationLevel::WarningNotificationLevel,
-                                                                           _L("Print cannot be started, internal error.").ToStdString());
+    if (res == CURLE_ABORTED_BY_CALLBACK && isUploadCancelRequested()) {
+        onUploadCancelled();
+    } else {
+        if (CURLE_OK != res) {
+            BOOST_LOG_TRIVIAL(warning) << boost::format(
+                                              "Networkmachine - Couldn't connect to server [%1% - %2%] for uploading print. ERROR_CODE: %3%") %
+                                              name % ip % res;
+            GUI::wxGetApp().plater()->get_notification_manager()->push_notification(GUI::NotificationType::CustomNotification,
+                                                                               GUI::NotificationManager::NotificationLevel::WarningNotificationLevel,
+                                                                               _L("Print cannot be started, internal error.").ToStdString());
+        }
+
+        states->uploading_zaxe_file = false;
+        MachineNewMessageEvent evt(EVT_MACHINE_NEW_MESSAGE, (res == CURLE_OK) ? "upload_done" : "states_update", {}, this, wxID_ANY);
+        evt.SetEventObject(this->m_evtHandler);
+        wxPostEvent(this->m_evtHandler, evt);
     }
-    
-    states->uploading_zaxe_file = false;
-    MachineNewMessageEvent evt(EVT_MACHINE_NEW_MESSAGE, (res == CURLE_OK) ? "upload_done" : "states_update", {}, this, wxID_ANY);
-    evt.SetEventObject(this->m_evtHandler);
-    wxPostEvent(this->m_evtHandler, evt);
     
     // Cleanup resources
     if (headers) {
@@ -832,11 +854,41 @@ void NetworkMachine::uploadHTTPS(const char *filename, const std::string& pin, c
 
 void NetworkMachine::upload(const char* filename, const std::string& pin, const char* uploadAs)
 {
+    // Cleared before the card shows the upload (and its cancel button), so an earlier cancel
+    // request cannot stop this upload.
+    m_cancel_upload = false;
     switch (ZaxeDeviceCapabilities(this).getUploadType()) {
     case ZaxeDeviceCapabilities::TransferType::HTTP: uploadHTTP(filename, uploadAs); break;
     case ZaxeDeviceCapabilities::TransferType::HTTPS: uploadHTTPS(filename, pin, uploadAs); break;
     case ZaxeDeviceCapabilities::TransferType::FTP: uploadFTP(filename, pin, uploadAs); break;
     }
+}
+
+void NetworkMachine::cancelUpload()
+{
+    if (!states->uploading_zaxe_file)
+        return;
+    BOOST_LOG_TRIVIAL(info) << boost::format("Networkmachine - Upload cancel requested on machine [%1% - %2%].") % name % ip;
+    m_cancel_upload = true;
+}
+
+void NetworkMachine::onUploadCancelled()
+{
+    // The transfer was aborted and its connection closed by curl; the printer gets no
+    // upload_done from here, so nothing starts a print on its behalf.
+    BOOST_LOG_TRIVIAL(info) << boost::format("Networkmachine - Upload cancelled on machine [%1% - %2%].") % name % ip;
+    states->uploading_zaxe_file = false;
+    upload_progress_info->progress = 0;
+
+    GUI::wxGetApp().CallAfter([]() {
+        GUI::wxGetApp().plater()->get_notification_manager()->push_notification(GUI::NotificationType::CustomNotification,
+                                                                           GUI::NotificationManager::NotificationLevel::RegularNotificationLevel,
+                                                                           _L("Sending Cancel").ToStdString());
+    });
+
+    MachineNewMessageEvent evt(EVT_MACHINE_NEW_MESSAGE, "states_update", {}, this, wxID_ANY);
+    evt.SetEventObject(this->m_evtHandler);
+    wxPostEvent(this->m_evtHandler, evt);
 }
 
 NetworkMachineContainer::NetworkMachineContainer() {}

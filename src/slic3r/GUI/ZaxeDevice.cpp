@@ -354,7 +354,15 @@ wxSizer* ZaxeDevice::createIconButtons()
 
     pause_btn   = create_icon_btn("zaxe_pause", _L("Pause"), [&](const auto&) { pauseViaPin(); });
     resume_btn  = create_icon_btn("zaxe_resume", _L("Resume"), [&](const auto&) { resumeViaPin(); });
-    stop_btn    = create_icon_btn("zaxe_stop", _L("Stop"), [&](const auto&) { cancelViaPin(); });
+    stop_btn    = create_icon_btn("zaxe_stop", _L("Stop"), [&](const auto&) {
+        // While a file is being sent the same button cancels the upload instead of a print.
+        if (isUploadingOnly()) {
+            if (canCancelUpload())
+                cancelUpload();
+        } else {
+            cancelViaPin();
+        }
+    });
     preheat_btn = create_icon_btn("zaxe_preheat", _L("Preheat"), [&](const auto&) { togglePreheatViaPin(); });
     say_hi_btn  = create_icon_btn("zaxe_hello", _L("Say Hi!"), [&](const auto&) { nm->sayHi(); });
     unload_btn  = create_icon_btn("zaxe_unload", _L("Unload filament"), [&](const auto&) { unloadFilamentViaPin(); });
@@ -624,7 +632,9 @@ void ZaxeDevice::updateIconButtons()
 {
     pause_btn->Show(!nm->states->updatingFw && nm->states->printing && !nm->states->paused && !nm->states->heating);
     resume_btn->Show(!nm->states->updatingFw && nm->states->printing && nm->states->paused && !nm->states->heating);
-    stop_btn->Show(!nm->states->updatingFw && nm->isBusy() && (nm->states->printing || !nm->states->uploading_zaxe_file));
+    // Also shown during an upload that can be cancelled safely, where it cancels the upload (see createIconButtons()).
+    stop_btn->Show(!nm->states->updatingFw && nm->isBusy() && (nm->states->printing || !nm->states->uploading_zaxe_file || canCancelUpload()));
+    stop_btn->SetToolTip(isUploadingOnly() ? _L("Cancel upload") : _L("Stop"));
 
     preheat_btn->Show(!nm->isBusy() && !nm->states->bedOccupied && !nm->states->bedDirty && !nm->states->hasError);
     preheat_btn->SetIcon(nm->states->preheat ? "zaxe_preheat_active" : "zaxe_preheat");
@@ -989,6 +999,24 @@ void ZaxeDevice::setSelected(bool is_selected)
     highlight_icon->Show(is_selected);
     Layout();
     Refresh();
+}
+
+bool ZaxeDevice::isUploadingOnly() const { return nm->states->uploading_zaxe_file && !nm->states->printing; }
+
+bool ZaxeDevice::canCancelUpload() const
+{
+    // NetworkMachine can abort every upload type, but the button is only offered where the printer
+    // is known to drop a partial file: the FW5 file server (HTTPS) writes the file only after the
+    // whole body arrived. The Z3 FTP server (FW < 5) initialises and auto-starts whatever it got,
+    // which may start the previous job from its temp folder; the HTTP (lite) firmware is not
+    // verified. Enable those once their firmware handles a partial upload.
+    return isUploadingOnly() && capabilities.getUploadType() == ZaxeDeviceCapabilities::TransferType::HTTPS;
+}
+
+void ZaxeDevice::cancelUpload()
+{
+    // The upload goes to the printer's file server, not through a printer command, so no PIN is asked.
+    confirm([&] { nm->cancelUpload(); }, _L("Cancel upload") + "?");
 }
 
 void ZaxeDevice::cancelViaPin()
