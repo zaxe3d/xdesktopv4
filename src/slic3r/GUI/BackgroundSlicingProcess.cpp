@@ -325,10 +325,15 @@ void BackgroundSlicingProcess::process_fff()
                 GUI::wxGetApp().mainframe->m_plater->export_stl(false, false, false, GUI::FT_STL, true);
             }
 
-            if (is_there(model, {"Z1", "Z2", "Z3", "Z4", "X4"})) {
+            // The Z-Max Duex runs the X4 firmware and shows the snapshot from the uploaded file.
+            if (is_there(model, {"Z1", "Z2", "Z3", "Z4", "X4", "ZMAXDUEX"})) {
                 // TODO zaxe: thumbnail size should be set via config values
                 GUI::wxGetApp().plater()->set_thumbnails_list_by_plate_index(
                     plate_idx, this->render_thumbnails(ThumbnailsParams{{{250, 250}}, true, true, false, true, plate_idx}));
+            } else {
+                // No snapshot for this model: drop the one an earlier slice stored for this plate, so the
+                // upload never carries the previous model's picture.
+                GUI::wxGetApp().plater()->set_thumbnails_list_by_plate_index(plate_idx, {});
             }
         }
         if (!m_export_path.empty()) {
