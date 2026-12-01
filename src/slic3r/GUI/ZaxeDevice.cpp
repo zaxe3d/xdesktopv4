@@ -1016,7 +1016,10 @@ bool ZaxeDevice::canCancelUpload() const
 void ZaxeDevice::cancelUpload()
 {
     // The upload goes to the printer's file server, not through a printer command, so no PIN is asked.
-    confirm([&] { nm->cancelUpload(); }, _L("Cancel upload") + "?");
+    // The card may be deleted (printer disconnected) while the dialog is open, so the callback
+    // holds its own reference to the machine and never touches the card.
+    auto machine = nm_owner;
+    confirm([machine] { machine->cancelUpload(); }, _L("Cancel upload") + "?");
 }
 
 void ZaxeDevice::cancelViaPin()
