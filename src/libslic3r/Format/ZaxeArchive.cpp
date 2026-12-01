@@ -191,7 +191,7 @@ void ZaxeArchive::_append(const ThumbnailsList& thumbnails,
         }
     }
 
-    if (zipper && !model_path.empty() && is_there(dM, {"Z2", "Z3", "Z4", "X4"})) {
+    if (zipper && !model_path.empty() && is_there(dM, {"Z2", "Z3", "Z4", "X4", "ZMAXDUEX"})) {
         try {
             auto bytes    = read_binary_into_buffer(model_path);
             auto stl_name = is_multi_plate ? boost::str(boost::format("model_%d.stl") % plate_idx) : "model.stl";

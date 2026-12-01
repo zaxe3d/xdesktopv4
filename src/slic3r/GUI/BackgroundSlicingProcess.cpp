@@ -320,7 +320,7 @@ void BackgroundSlicingProcess::process_fff()
             auto        model = GUI::wxGetApp().preset_bundle->printers.get_selected_preset().name;
             std::string model_file{};
             int         plate_idx = m_fff_print->get_plate_index();
-            if (is_there(model, {"Z2", "Z3", "Z4", "X4"})) // export stl if model is Z2 or Z3.
+            if (is_there(model, {"Z2", "Z3", "Z4", "X4", "ZMAXDUEX"})) // export stl if model is Z2 or Z3.
             {
                 GUI::wxGetApp().mainframe->m_plater->export_stl(false, false, false, GUI::FT_STL, true);
             }
