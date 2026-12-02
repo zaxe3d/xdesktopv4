@@ -14415,11 +14415,11 @@ msgctxt "Printer vendor"
 msgid "Custom"
 msgstr "Özel"
 
-msgid "Welcome to Orca Slicer"
-msgstr "Orca Slicer'a hoş geldiniz"
+msgid "Welcome to XDesktop"
+msgstr "XDesktop'a hoş geldiniz"
 
-msgid "Orca Slicer will be set up in several steps. Let's start!"
-msgstr "Orca Dilimleyici birkaç adımda kurulacaktır. Hadi başlayalım!"
+msgid "XDesktop will be set up in several steps. Let's start!"
+msgstr "XDesktop birkaç adımda kurulacaktır. Hadi başlayalım!"
 
 msgid "Get Started"
 msgstr "Başla"
