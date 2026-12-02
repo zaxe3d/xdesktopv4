@@ -256,7 +256,8 @@ AboutDialog::AboutDialog()
 	bool is_dark = wxGetApp().app_config->get("dark_color_mode") == "1";
 
     // logo
-    m_logo_bitmap = ScalableBitmap(this, "XDesktop_about", 250);
+    // XDesktop_about.svg was removed (90846afd5c) and a missing image now throws, so use the app logo.
+    m_logo_bitmap = ScalableBitmap(this, "XDesktop", 100);
     m_logo = new wxStaticBitmap(this, wxID_ANY, m_logo_bitmap.bmp(), wxDefaultPosition,wxDefaultSize, 0);
     m_logo->SetSizer(vesizer);
 
